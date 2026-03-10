@@ -23,13 +23,19 @@ def standard_frame_algorithm(
     frame: Frame,
     vector: np.ndarray,
     num_iters: int,
+    alpha: float = None,
     activation_fn: Callable = lambda x: (x, None),
 ):
     y = [np.zeros_like(vector) for _ in range(num_iters + 1)]
     errors = [0 for _ in range(num_iters)]
     measurements, indices = activation_fn(frame.analysis(vector))
     Sv = frame.synthesis(measurements)
-    alpha = 2 / (frame.A + frame.B)
+    if alpha is None:
+        alpha = 2 / (frame.A + frame.B)
+    elif alpha == "B":
+        alpha = 1 / frame.B
+    elif alpha == "A":
+        alpha = 1 / frame.A
     for k in range(num_iters):
         Sy_k = frame.synthesis(frame.analysis(y[k]))
         y[k + 1] = y[k] + alpha * (Sv - Sy_k)
@@ -51,7 +57,7 @@ def conjugate_gradient_algorithm(
     Sp = [np.zeros_like(vector) for _ in range(num_iters + 2)]
     p_dot_Sp = [0 for _ in range(num_iters + 2)]
     errors = [0 for _ in range(num_iters + 2)]
-    measurements = activation_fn(frame.analysis(vector))
+    measurements, indices = activation_fn(frame.analysis(vector))
     r[1] = p[1] = frame.synthesis(measurements)
     for k in range(1, num_iters + 1):
         Sp[k] = frame.frame_operator @ p[k]

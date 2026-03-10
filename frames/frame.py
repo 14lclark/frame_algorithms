@@ -86,3 +86,12 @@ class RandomFrame(Frame):
             for col in range(num_frame_vecs):
                 frame[:, col] = frame[:, col] / np.sqrt(np.sum(frame[:, col] ** 2))
         super().__init__(frame_vectors=frame, compute_frame_bounds=compute_frame_bounds)
+
+
+class ParsevalFrame(Frame):
+    pass
+
+
+RandomFrame(2, 5)
+
+# projection of onb onto smaller dimension subspace is a Parseval frame
