@@ -1,5 +1,7 @@
 from typing import Callable
+
 import numpy as np
+import numpy.typing as npt
 
 
 class Frame:
@@ -7,30 +9,35 @@ class Frame:
     Class containing important frame information and methods.
     """
 
-    def __init__(self, frame_vectors: np.ndarray, compute_frame_bounds: bool = True):
+    def __init__(
+        self,
+        frame_vectors: npt.NDArray[np.float64],
+        compute_frame_bounds: bool = True,
+    ):
         """
         For a frame in an n-dimensional vector space V with m frame vectors,
         frame_vectors should have shape (n, m).
         """
-        self.vector_space_dim = frame_vectors.shape[0]
-        self.number_of_frame_vectors = frame_vectors.shape[1]
-        self._frame_vectors = frame_vectors
-        self.frame_operator = frame_vectors @ frame_vectors.T
-        self.A = self.B = -1
+        self.vector_space_dim: int = frame_vectors.shape[0]
+        self.number_of_frame_vectors: int = frame_vectors.shape[1]
+        self._frame_vectors: npt.NDArray[np.float64] = frame_vectors
+        self.frame_operator: npt.NDArray[np.float64] = frame_vectors @ frame_vectors.T
+        self.lower_bound: np.float64 = -1
+        self.upper_bound: np.float64 = -1
         if compute_frame_bounds:
-            self.A, self.B = self.calculate_frame_bounds()
+            self.lower_bound, self.upper_bound = self.calculate_frame_bounds()
 
     def calculate_frame_bounds(self):
         """
-        Sets self.A and self.B to the lower and upper frame bounds.
+        Sets self.lower_bound and self.upper_bound to the lower and upper frame bounds.
 
         Returns (A, B), the lower and upper frame bounds.
         """
         eigenvalues = np.linalg.eigvalsh(self.frame_operator)
-        (self.A, self.B) = eigenvalues[0], eigenvalues[-1]
+        (self.lower_bound, self.upper_bound) = eigenvalues[0], eigenvalues[-1]
         return eigenvalues[0], eigenvalues[-1]
 
-    def analysis(self, vector):
+    def analysis(self, vector: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """
         Analysis operator.
         Vector must have shape (n, 1), where n is the dimension of the vector space.
@@ -40,8 +47,12 @@ class Frame:
         return self._frame_vectors.T @ vector
 
     def analysis_with_activation(
-        self, vector: np.ndarray, activation_function: Callable = None
-    ):
+        self,
+        vector: npt.NDArray[np.float64],
+        activation_function: (
+            Callable[[npt.NDArray[np.float64]], dict[str, list[int]]] | None
+        ) = None,
+    ) -> dict[str, list[int]]:
         """
         Analysis operator.
         Vector must have shape (n, 1), where n is the dimension of the vector space.
@@ -56,7 +67,7 @@ class Frame:
             return measurements, None
         return activation_function(measurements)
 
-    def synthesis(self, vector: np.ndarray):
+    def synthesis(self, vector: np.ndarray[float]):
         """
         Synthesis operator.
         Vector must have shape (m, 1), where m is the number of frame vectors.
