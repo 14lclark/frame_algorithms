@@ -1,13 +1,99 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [project]
-name = "frames"
+name = "frameflow"
 version = "0.1.0"
-description = "Implementation of various frame algorithms."
+description = "Composable frame reconstruction pipelines."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "jupyter>=1.1.1",
     "matplotlib>=3.10.3",
     "numpy>=2.2.5",
     "pandas>=2.2.3",
-    "plotly>=6.1.0",
 ]
+
+[project.optional-dependencies]
+# Used by: pip install ".[dev]"
+dev = [
+    "ipywidgets>=8.1.0",
+    "ipympl>=0.9.4",
+    "jupyter>=1.1.1",
+    "mypy>=1.13.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+# Optional: extra plotting stacks (use with: pip install ".[viz]" or uv sync --group dev --extra viz)
+viz = [
+    "bokeh>=3.6.0",
+]
+
+# Optional: documentation toolchain. Pull with `uv sync --group dev --extra docs` (or
+# `pip install ".[docs]"`); only contributors building the docs site need these.
+docs = [
+    "sphinx>=8.0,<8.2",
+    "furo>=2024.8.6",
+    "myst-parser>=4.0,<5",
+    "myst-nb>=1.1,<2",
+    "sphinx-autodoc-typehints>=2.4,<4",
+    "sphinx-copybutton>=0.5.2",
+    "sphinx-design>=0.6.1",
+    "sphinxcontrib-mermaid>=1.0.0",
+]
+
+[dependency-groups]
+# Used by: uv sync --group dev (same pins as optional-dependencies.dev)
+dev = [
+    "ipywidgets>=8.1.0",
+    "ipympl>=0.9.4",
+    "jupyter>=1.1.1",
+    "mypy>=1.13.0",
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+explicit_package_bases = true
+mypy_path = "src"
+warn_unreachable = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["ipywidgets.*", "ipympl.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["matplotlib.*", "pandas.*", "bokeh.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "frameflow.tracing_ndarray"
+disable_error_code = ["misc", "override", "type-arg"]
+
+# Bokeh ships strict-but-incomplete type stubs (e.g. ``Range.start`` is missing,
+# ``figure(...)`` kwargs are under-declared, ``Slider`` isn't re-exported under
+# ``bokeh.models`` in the stubs even though it lives there at runtime). The
+# bokeh backend is small and runtime-tested, so we silence mypy for it rather
+# than scattering ``cast(Any, ...)`` across every glyph call.
+[[tool.mypy.overrides]]
+module = "frameflow.viz.backends.bokeh_backend"
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,4 +1,5 @@
-from typing import Callable
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -22,12 +23,22 @@ class Frame:
         self.number_of_frame_vectors: int = frame_vectors.shape[1]
         self._frame_vectors: npt.NDArray[np.float64] = frame_vectors
         self.frame_operator: npt.NDArray[np.float64] = frame_vectors @ frame_vectors.T
-        self.lower_bound: np.float64 = -1
-        self.upper_bound: np.float64 = -1
+        self.lower_bound: np.float64 = np.float64(-1.0)
+        self.upper_bound: np.float64 = np.float64(-1.0)
         if compute_frame_bounds:
             self.lower_bound, self.upper_bound = self.calculate_frame_bounds()
 
-    def calculate_frame_bounds(self):
+    @property
+    def A(self) -> np.float64:
+        """Lower frame bound (alias for ``lower_bound``)."""
+        return self.lower_bound
+
+    @property
+    def B(self) -> np.float64:
+        """Upper frame bound (alias for ``upper_bound``)."""
+        return self.upper_bound
+
+    def calculate_frame_bounds(self) -> tuple[np.float64, np.float64]:
         """
         Sets self.lower_bound and self.upper_bound to the lower and upper frame bounds.
 
@@ -37,7 +48,7 @@ class Frame:
         (self.lower_bound, self.upper_bound) = eigenvalues[0], eigenvalues[-1]
         return eigenvalues[0], eigenvalues[-1]
 
-    def analysis(self, vector: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def analysis(self, vector: npt.NDArray[np.floating[Any]]) -> npt.NDArray[np.float64]:
         """
         Analysis operator.
         Vector must have shape (n, 1), where n is the dimension of the vector space.
@@ -48,26 +59,27 @@ class Frame:
 
     def analysis_with_activation(
         self,
-        vector: npt.NDArray[np.float64],
+        vector: npt.NDArray[np.floating[Any]],
         activation_function: (
-            Callable[[npt.NDArray[np.float64]], dict[str, list[int]]] | None
+            Callable[
+                [npt.NDArray[np.floating[Any]]],
+                tuple[npt.NDArray[np.floating[Any]], dict[str, Any] | None],
+            ]
+            | None
         ) = None,
-    ) -> dict[str, list[int]]:
+    ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any] | None]:
         """
-        Analysis operator.
-        Vector must have shape (n, 1), where n is the dimension of the vector space.
-        activation_function is an optional function which manipulates the measurements
-        from the analysis operator.
+        Analysis then optional coefficient nonlinearity.
 
-        Returns a vector with shape (m, 1), where m is the number of frame vectors, and
-        a dict of different types of indices affected by the activation function.
+        ``activation_function`` maps raw coefficients to
+        ``(modified_coefficients, metadata)``.
         """
         measurements = self._frame_vectors.T @ vector
-        if not activation_function:
+        if activation_function is None:
             return measurements, None
         return activation_function(measurements)
 
-    def synthesis(self, vector: np.ndarray[float]):
+    def synthesis(self, vector: npt.NDArray[np.floating[Any]]) -> npt.NDArray[np.float64]:
         """
         Synthesis operator.
         Vector must have shape (m, 1), where m is the number of frame vectors.
@@ -102,7 +114,5 @@ class RandomFrame(Frame):
 class ParsevalFrame(Frame):
     pass
 
-
-RandomFrame(2, 5)
 
 # projection of onb onto smaller dimension subspace is a Parseval frame
