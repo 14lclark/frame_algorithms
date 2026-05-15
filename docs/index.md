@@ -13,13 +13,17 @@ flexible enough to splice in your own step.
 It gives you:
 
 - A {class}`~frameflow.frame.Frame` abstraction (analysis $T^*$ and synthesis
-  $S$ operators, frame bounds, a few standard constructors).
-- A **composable pipeline** of {class}`~frameflow.reconstruction_pipeline.Step`
+  $S$ operators, frame bounds, eager + lazy metrics, several constructors).
+  Supports both real and complex frames as first-class.
+- A **composable pipeline** of {class}`~frameflow.pipeline.protocols.Step`
   objects sharing one mutable
-  {class}`~frameflow.reconstruction_pipeline.ReconstructionContext`.
-- An **append-only `trace`** plus an **automatic field-level mutation log**, so
+  {class}`~frameflow.pipeline.context.ReconstructionContext`.
+- An **append-only `trace`** plus a per-run **field-level mutation log**, so
   every intermediate is retained for inspection, plotting, and serialization.
-- A **MATLAB-style façade** ({mod}`frameflow.simple`) for quick experiments.
+- An **easy facade** (
+  {mod}`frameflow.reconstruct`: {func}`~frameflow.reconstruct.frame_algorithm`,
+  {func}`~frameflow.reconstruct.reconstruct`, {func}`~frameflow.reconstruct.plot_recovery_stems`, …
+  ) for quick experiments.
 - A **backend-agnostic plotting library** ({mod}`frameflow.viz`) that renders
   the same plot description to matplotlib (PNG / GIF / MP4) or bokeh
   (interactive HTML with a snapshot slider).
@@ -41,8 +45,8 @@ Install with `pip`, run your first reconstruction, peek at the trace.
 :link: frames
 :link-type: doc
 
-Frames, the analysis/synthesis dance, frame bounds, and the standard-frame
-algorithm — with diagrams.
+Frames, the analysis/synthesis dance, frame bounds, and the frame algorithm —
+with diagrams.
 :::
 
 :::{grid-item-card} {octicon}`gear;1em` Build a custom pipeline
@@ -58,6 +62,22 @@ explained.
 :link-type: doc
 
 `FigureSpec`, glyphs, panel composers, and the matplotlib / bokeh backends.
+:::
+
+:::{grid-item-card} {octicon}`pulse;1em` Frame metrics
+:link: frame-metrics
+:link-type: doc
+
+`coherence`, `spark`, `rank`, `welch_bound`, `frame_bounds` — with dot-notation
+access and universal caching.
+:::
+
+:::{grid-item-card} {octicon}`mirror;1em` Dual frames & derived
+:link: dual-frames-and-derived
+:link-type: doc
+
+`canonical_dual`, the involution invariant, bidirectional caching, planned
+constructors.
 :::
 
 :::{grid-item-card} {octicon}`code;1em` Walkthrough notebook
@@ -80,24 +100,18 @@ Every public function and class, generated from the source docstrings.
 
 ```python
 import numpy as np
-from frameflow import RandomFrame, simple, viz
+import frameflow as ff
 
-np.random.seed(0)
-frame = RandomFrame(dimension=8, num_frame_vecs=24, is_unit=True)
-x = np.random.randn(8, 1)
-x = x / np.linalg.norm(x)
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(dimension=8, num_frame_vecs=24, is_unit=True, rng=rng)
+x = ff.random_unit_vector(8, rng=rng)
 
-out = simple.standard_frame(frame, x, num_iters=20)
+out = ff.frame_algorithm(frame, x, num_iters=20)
 
 print(f"final ||x - y|| = {np.linalg.norm(x - out['estimate']):.3e}")
-print(f"trace rows for 'standard_frame' = {len(out['trace']['standard_frame'])}")
+print(f"trace rows for 'frame_algorithm' = {len(out['trace']['frame_algorithm'])}")
 
-spec = viz.build_recovery_stem_figure_spec(
-    out,
-    viz.RecoveryStemFigureConfig(stem_quantity="signal"),
-    animation=viz.AnimationTiming(fps=8.0, body_animation_seconds=4.0),
-)
-viz.MatplotlibBackend().render(spec).save("recovery.gif")
+ff.plot_recovery_stems(out, "recovery.gif", stem_quantity="signal")
 ```
 
 That's the whole shape: build a frame, hand it a target, get back a result
@@ -111,7 +125,7 @@ flowchart LR
     A[Frame] -->|analysis T*| B(coefficients)
     B -->|activation| C(measurements)
     C -->|synthesis S| D[rhs]
-    D --> E{StandardFrameUpdateStep}
+    D --> E{FrameAlgorithmStep}
     E -->|y += α residual| E
     E --> F[estimate]
 
@@ -126,10 +140,10 @@ flowchart LR
     F -.->|mutation_log| M[mutation_log rows]
 ```
 
-Built-in pipelines live in {mod}`frameflow.pipelines`; the composable surface is
-{mod}`frameflow.reconstruction_pipeline`; the quick-experiments façade is
-{mod}`frameflow.simple`; serialization is {mod}`frameflow.io`; visualization is
-{mod}`frameflow.viz`.
+The easy facade lives in {mod}`frameflow.reconstruct`; the composable surface
+is {mod}`frameflow.pipeline`; the frame layer (operator + metrics + derived)
+lives in {mod}`frameflow.frame`; serialization is {mod}`frameflow.io`;
+visualization is {mod}`frameflow.viz`.
 
 ## Where to go next
 
@@ -146,6 +160,8 @@ walkthrough
 :maxdepth: 2
 
 frames
+frame-metrics
+dual-frames-and-derived
 pipeline-and-context
 activation-functions
 tracing-and-mutation-log
@@ -166,6 +182,8 @@ devcontainer-plotting
 :maxdepth: 2
 
 API reference <api/index>
+future-work
+changelog
 ```
 
 ```{toctree}
@@ -179,28 +197,38 @@ GitHub repository <https://github.com/>
 
 ```text
 src/frameflow/         importable package
-  ├── __init__.py      re-exports (Frame, RandomFrame, simple, viz, …)
-  ├── frame.py         analysis/synthesis + frame bounds
-  ├── activation_functions.py
-  ├── reconstruction_pipeline.py   ReconstructionContext, Step, built-ins
-  ├── pipelines.py     thin step-list factories
-  ├── pipeline.py      re-export of reconstruction_pipeline (one-stop import)
-  ├── simple.py        MATLAB-style entry points
-  ├── tracing_ndarray.py  TracingNDArray (in-place mutation auditing)
-  ├── io.py            save_run / load_run (.npz + .trace.json)
-  └── viz/             backend-agnostic plotting package
-       ├── spec.py     FigureSpec, glyphs, panels, layout
-       ├── animation.py  AnimationTiming
-       ├── panels.py   panel composers
-       ├── trace_extract.py  generic trace→array helpers
-       ├── backends/   matplotlib + bokeh implementations
-       └── applications/  recovery_stem.py (domain glue)
+  ├── __init__.py        re-exports for the friendly API
+  ├── reconstruct.py     easy facade + viz wrappers
+  ├── frame/             Frame, RandomFrame, ParsevalFrame, metrics, derived
+  │   ├── base.py          Frame (frozen, picklable, dot-notation)
+  │   ├── construction.py  RandomFrame, ParsevalFrame, random_unit_vector
+  │   ├── metrics.py       coherence, spark, frame_bounds, welch_bound, …
+  │   └── derived.py       canonical_dual, parseval_complement (stub)
+  ├── pipeline/          composable step pipeline
+  │   ├── context.py       ReconstructionContext
+  │   ├── protocols.py     Step, CoefficientTransform, VectorTransform
+  │   ├── steps.py         AnalysisStep, SynthesisStep, …
+  │   ├── algorithms.py    FrameAlgorithmStep, CG / Chebyshev stubs
+  │   ├── combinators.py   Sequential, RepeatedStep, function_step
+  │   ├── builders.py      frame_algorithm_steps
+  │   └── runner.py        run()
+  ├── activations.py     coefficient activations (real-only)
+  ├── linalg.py          as_column, project_onto_subspace, random_unit_vector
+  ├── tracing.py         TracingNDArray (per-run mutation auditing)
+  ├── io.py              save_run / load_run (.npz + .trace.json)
+  └── viz/               backend-agnostic plotting package
+       ├── spec.py         FigureSpec, glyphs, panels, layout
+       ├── animation.py    AnimationTiming
+       ├── panels.py       panel composers
+       ├── trace_extract.py
+       ├── backends/       matplotlib + bokeh implementations
+       └── applications/   recovery_stem.py (domain glue)
 
-docs/                  this site
-examples/              numbered scripts + tutorial.ipynb
-tests/                 mirror of the source layout
-scripts/verify.sh      ruff + mypy + pytest
-scripts/build-docs.sh  this docs build
+docs/                   this site
+examples/               numbered scripts + tutorial.ipynb
+tests/                  mirror of the source layout
+scripts/verify.sh       ruff + mypy + pytest
+scripts/build-docs.sh   this docs build
 ```
 
 ## Index

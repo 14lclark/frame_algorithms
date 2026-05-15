@@ -1,0 +1,90 @@
+"""Algorithm steps: frame algorithm (Landweber) and stubs for CG / Chebyshev."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from frameflow.linalg import as_column
+from frameflow.pipeline.context import ReconstructionContext
+
+__all__ = [
+    "ChebyshevStep",
+    "ConjugateGradientStep",
+    "FrameAlgorithmStep",
+]
+
+
+@dataclass
+class FrameAlgorithmStep:
+    """One frame-algorithm iteration: ``y <- y + alpha * (rhs - S T* y)``.
+
+    This is the standard frame algorithm; the same gradient step is often
+    called the **Landweber iteration** in inverse-problems literature.
+
+    ``alpha`` may be a literal float, ``None`` (uses ``2/(A+B)``), or the
+    strings ``"A"`` / ``"B"`` (``1/A`` and ``1/B`` respectively).
+    """
+
+    name: str
+    alpha: float | str | None = None
+
+    def __call__(self, ctx: ReconstructionContext) -> ReconstructionContext:
+        rhs = ctx.extras.get("rhs")
+        if rhs is None:
+            raise ValueError("extras['rhs'] missing; run PrecomputeRhsStep first")
+        estimate_before = ctx.estimate.copy()
+        analysis_coefficients = ctx.frame.analysis(as_column(ctx.estimate))
+        Sy = ctx.frame.synthesis(analysis_coefficients)
+        residual = rhs - Sy
+        a = self._resolve_alpha(ctx)
+        ctx.estimate = estimate_before + a * residual
+        err = float(np.linalg.norm(ctx.target - ctx.estimate))
+        ctx.record(
+            self.name,
+            estimate_before=estimate_before,
+            analysis_coefficients=analysis_coefficients.copy(),
+            Sy=Sy.copy(),
+            residual=residual.copy(),
+            rhs=rhs.copy(),
+            estimate=ctx.estimate.copy(),
+            alpha=a,
+            error=err,
+        )
+        return ctx
+
+    def _resolve_alpha(self, ctx: ReconstructionContext) -> float:
+        if isinstance(self.alpha, (float, int)):
+            return float(self.alpha)
+        if self.alpha is None:
+            a, b = float(ctx.frame.A), float(ctx.frame.B)
+            return 2.0 / (a + b)
+        if self.alpha == "B":
+            return 1.0 / float(ctx.frame.B)
+        if self.alpha == "A":
+            return 1.0 / float(ctx.frame.A)
+        raise ValueError("alpha must be float, None, 'A', or 'B'")
+
+
+@dataclass
+class ConjugateGradientStep:
+    """Conjugate-gradient style step (not implemented; placeholder)."""
+
+    name: str
+
+    def __call__(self, _ctx: Any) -> Any:
+        raise NotImplementedError(
+            "ConjugateGradientStep is not implemented yet; see docs/future-work.md."
+        )
+
+
+@dataclass
+class ChebyshevStep:
+    """Chebyshev-iteration step (not implemented; placeholder)."""
+
+    name: str
+
+    def __call__(self, _ctx: Any) -> Any:
+        raise NotImplementedError("ChebyshevStep is not implemented yet; see docs/future-work.md.")

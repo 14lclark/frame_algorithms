@@ -19,10 +19,11 @@ CELLS: list[tuple[str, str]] = [
         r"""
 # Walkthrough
 
-A guided tour of ``frameflow``: from a first standard-frame reconstruction to
-custom steps, activations, the mutation log, the visualization library, and
-saving / loading. Each section is self-contained and runs end-to-end on a
-small problem so the notebook stays under a few seconds total.
+A guided tour of ``frameflow``: from a first frame-algorithm reconstruction
+to frame metrics, the canonical dual, custom steps, activations, the
+mutation log, visualization, and saving / loading. Each section is
+self-contained and runs end-to-end on a small problem so the notebook stays
+under a few seconds total.
 
 ```{admonition} Running this notebook
 :class: note
@@ -37,13 +38,16 @@ state from a previous run.
 ## What we'll cover
 
 1. **Setup** — imports and a random frame.
-2. **First reconstruction** — ``simple.standard_frame`` + the result dict.
+2. **First reconstruction** — ``ff.frame_algorithm`` + the result dict.
 3. **Inspecting the trace** — per-iteration payloads.
-4. **Visualizing** — ``frameflow.viz`` end-to-end.
-5. **Adding an activation** — saturated measurements, side-by-side comparison.
-6. **Custom step** — splicing a one-shot warm start.
-7. **Mutation log** — automatic field-level audit.
-8. **Saving and loading** — ``save_run`` / ``load_run`` round-trip.
+4. **Frame metrics** — coherence, spark, the Welch bound, and the cache.
+5. **The canonical dual** — exact reconstruction + the involution invariant.
+6. **Visualizing** — high-level wrappers and `viz` deep dive.
+7. **Adding an activation** — saturated measurements, side-by-side comparison.
+8. **Facade vs pipeline** — the easy facade *is* a three-line composition.
+9. **Custom step** — splicing a one-shot warm start.
+10. **Mutation log** — automatic field-level audit, scoped to one run.
+11. **Saving and loading** — ``save_run`` / ``load_run`` round-trip.
 
 ```{seealso}
 The numbered scripts in the ``examples/`` directory of the repository cover
@@ -57,8 +61,8 @@ the same material in script form; this notebook adds narrative.
 ## 1 — Setup
 
 We use a small problem (8-D signal, 24 frame vectors) so every step runs
-quickly. The standard-frame iteration is small linear algebra; with
-``autotrace_*`` enabled it still finishes in well under a second.
+quickly. The frame algorithm is small linear algebra; with ``autotrace_*``
+enabled it still finishes in well under a second.
 """,
     ),
     (
@@ -72,9 +76,10 @@ import matplotlib.pyplot as plt
 from IPython.display import Image, display
 
 import frameflow
-from frameflow import RandomFrame, simple, viz, save_run, load_run
+import frameflow as ff
+from frameflow import viz, save_run, load_run
 
-np.random.seed(0)
+rng = np.random.default_rng(0)
 print(f"frameflow version: {getattr(frameflow, '__version__', 'dev')}")
 """,
     ),
@@ -83,14 +88,13 @@ print(f"frameflow version: {getattr(frameflow, '__version__', 'dev')}")
         """
 DIM, NUM_VECS, NUM_ITERS = 8, 24, 20
 
-frame = RandomFrame(dimension=DIM, num_frame_vecs=NUM_VECS, is_unit=True)
+frame = ff.RandomFrame(dimension=DIM, num_frame_vecs=NUM_VECS, is_unit=True, rng=rng)
 print(f"frame: {DIM} -> {NUM_VECS} vectors,",
       f"frame bounds A={frame.A:.4f}, B={frame.B:.4f},",
       f"ratio B/A={frame.B/frame.A:.3f}")
 print(f"alpha (default 2/(A+B)): {2.0 / (frame.A + frame.B):.4f}")
 
-x = np.random.randn(DIM, 1)
-x = x / np.linalg.norm(x)
+x = ff.random_unit_vector(DIM, rng=rng)
 print(f"target shape: {x.shape}, ||x|| = {float(np.linalg.norm(x)):.4f}")
 """,
     ),
@@ -99,8 +103,8 @@ print(f"target shape: {x.shape}, ||x|| = {float(np.linalg.norm(x)):.4f}")
         """
 A random frame's bounds concentrate around the identity for large
 redundancy: with `m / n = 3`, `B / A` is typically `1.5–2.5` (yours will vary
-with the seed). For Parseval frames `B / A = 1` and the standard-frame
-algorithm converges in one iteration.
+with the seed). For Parseval frames `B / A = 1` and the frame algorithm
+converges in one iteration.
 """,
     ),
     (
@@ -108,15 +112,15 @@ algorithm converges in one iteration.
         """
 ## 2 — First reconstruction
 
-``simple.standard_frame`` runs the standard frame iteration end-to-end and
-returns a ``SimpleRunResult`` dict. The arrays are plain ``ndarray`` (the
+``ff.frame_algorithm`` runs the standard frame algorithm end-to-end and
+returns a ``RunResult`` dict. The arrays are plain ``ndarray`` (the
 internal ``TracingNDArray`` wrapping is stripped on the way out).
 """,
     ),
     (
         "code",
         """
-out = simple.standard_frame(frame, x, num_iters=NUM_ITERS)
+out = ff.frame_algorithm(frame, x, num_iters=NUM_ITERS)
 
 print("keys in out:", sorted(out))
 print(f"final estimate shape: {out['estimate'].shape}")
@@ -130,14 +134,14 @@ print(f"trace step names: {list(out['trace'].keys())}")
 ## 3 — Inspecting the trace
 
 Each call to ``ctx.record(step_name, **payload)`` inside the iteration
-appends a dict to ``out["trace"][step_name]``. For
-``StandardFrameUpdateStep`` we get a rich row per iteration:
+appends a dict to ``out["trace"][step_name]``. For ``FrameAlgorithmStep``
+we get a rich row per iteration:
 """,
     ),
     (
         "code",
         """
-trace_rows = out["trace"]["standard_frame"]
+trace_rows = out["trace"]["frame_algorithm"]
 print(f"{len(trace_rows)} trace rows")
 print()
 last = trace_rows[-1]
@@ -154,49 +158,70 @@ for key, val in last.items():
 errors = np.array([row["error"] for row in trace_rows])
 print(f"error curve:  {errors[0]:.4f}, {errors[1]:.4f}, ..., {errors[-1]:.3e}")
 print(f"contraction:  {errors[-1] / errors[0]:.3e} over {len(errors)} iterations")
-
-# Quick visual sanity check (this PNG is embedded in the cached output).
-fig, ax = plt.subplots(figsize=(5, 3))
-ax.semilogy(errors, marker="o", markersize=3)
-ax.set_xlabel("iteration")
-ax.set_ylabel(r"$\\|x - y\\|$")
-ax.set_title("Standard-frame convergence")
-ax.grid(True, alpha=0.3)
-fig.tight_layout()
-fig
 """,
     ),
     (
         "markdown",
         """
-## 4 — Visualizing the run
+## 4 — Frame metrics
 
-``frameflow.viz`` builds a backend-agnostic ``FigureSpec`` and renders it to
-your backend of choice. The fastest path is the
-``recovery_stem`` *application*, which knows how to stitch a frameflow run
-into a ready-made figure.
+Every frame ships a suite of metrics — both operators
+(``frame_operator``, ``gram_matrix``) and scalars (``A``, ``B``,
+``welch_bound``, ``coherence``, ``spark``, ``rank``). All are accessible via
+dot-notation and cached on the frame after first access.
+
+```{seealso}
+The full caching contract — eager vs lazy, ``recompute=True``, custom
+metrics — lives in {doc}`frame-metrics`.
+```
 """,
     ),
     (
         "code",
         """
-spec = viz.build_recovery_stem_figure_spec(
-    out,
-    viz.RecoveryStemFigureConfig(
-        stem_quantity="signal",   # try "analysis_coefficients" too
-        show_rhs_stems=True,
-        show_error_panel=True,
-        show_legend=True,
-        title="Recovery (stem)",
+print(f"frame.frame_operator: {frame.frame_operator.shape} (eagerly cached)")
+print(f"frame.A = {frame.A:.4f}")
+print(f"frame.B = {frame.B:.4f}")
+print(f"frame.welch_bound = {frame.welch_bound:.4f}")
+print(f"frame.coherence = {frame.coherence:.4f}")
+print(f"frame.rank = {frame.rank}")
+# `spark` is potentially expensive, so it's a *method*; this skips a search.
+print(f"frame.spark(max_subset_size=2) = {frame.spark(max_subset_size=2)!r}")
+""",
     ),
-    animation=viz.AnimationTiming(
-        fps=8.0,
-        first_snapshot_hold_seconds=0.4,
-        body_animation_seconds=2.5,
+    (
+        "markdown",
+        """
+## 5 — The canonical dual
+
+The canonical dual frame ``G = {S^{-1} f_i}`` is the textbook recipe for
+exact reconstruction. ``frameflow`` caches it bidirectionally:
+``canonical_dual(canonical_dual(F)) is F``.
+""",
     ),
-)
-print(f"num_snapshots: {spec.num_snapshots},",
-      f"panels: {[p.name for p in spec.panels]}")
+    (
+        "code",
+        """
+G = ff.canonical_dual(frame)
+print(f"dual frame: {G.frame_vectors.shape} (same shape as the source)")
+
+x_again = G.synthesis(frame.analysis(x))
+print(f"||x - G @ T* x|| = {float(np.linalg.norm(x - x_again)):.3e}")
+
+print(f"canonical_dual(canonical_dual(frame)) is frame? "
+      f"{ff.canonical_dual(G) is frame}")
+""",
+    ),
+    (
+        "markdown",
+        """
+## 6 — Visualizing the run
+
+For the common cases — animated stems, an error curve, a single-snapshot
+coefficient stem — the facade ships **thin wrappers** that build a
+``viz.FigureSpec`` for you and return the live backend handle. The
+underlying pipeline is the same backend-agnostic ``viz`` machinery
+documented in {doc}`visualization`.
 """,
     ),
     (
@@ -208,11 +233,35 @@ import pathlib
 tmpdir = pathlib.Path(tempfile.mkdtemp(prefix="frameflow_walkthrough_"))
 gif_path = tmpdir / "walkthrough_recovery.gif"
 
-rendered = viz.MatplotlibBackend().render(spec)
-rendered.save(gif_path)
+rendered = ff.plot_recovery_stems(
+    out, str(gif_path),
+    stem_quantity="signal",
+    show_rhs_stems=True,
+    animation_seconds=2.5,
+)
 
 print(f"saved {gif_path.name}, size = {gif_path.stat().st_size / 1024:.1f} KiB")
+print(f"the wrapper returned a {type(rendered).__name__}; figure stays live")
 display(Image(filename=str(gif_path)))
+""",
+    ),
+    (
+        "code",
+        """
+# Drop down to the explicit viz pipeline when you need full control:
+spec = viz.build_recovery_stem_figure_spec(
+    out,
+    viz.RecoveryStemFigureConfig(
+        stem_quantity="analysis_coefficients",
+        show_rhs_stems=True,
+        show_error_panel=True,
+        title="Recovery (coefficients)",
+    ),
+    animation=viz.AnimationTiming(fps=8.0, body_animation_seconds=2.0),
+)
+gif_coeffs = tmpdir / "walkthrough_coefficients.gif"
+viz.MatplotlibBackend().render(spec).save(gif_coeffs)
+display(Image(filename=str(gif_coeffs)))
 """,
     ),
     (
@@ -226,30 +275,13 @@ writing a video / GIF output.
 """,
     ),
     (
-        "code",
-        """
-rendered.set_snapshot(0)
-rendered.figure.suptitle("Initial state (snapshot 0)")
-png0 = tmpdir / "walkthrough_snapshot0.png"
-rendered.save(png0)
-
-rendered.set_snapshot(rendered.num_snapshots - 1)
-rendered.figure.suptitle("Final state")
-pngN = tmpdir / "walkthrough_snapshotN.png"
-rendered.save(pngN)
-
-print(f"saved {png0.name} ({png0.stat().st_size // 1024} KiB) and",
-      f"{pngN.name} ({pngN.stat().st_size // 1024} KiB)")
-""",
-    ),
-    (
         "markdown",
         """
-## 5 — Adding an activation
+## 7 — Adding an activation
 
 Now we model a **saturating** sensor: every coefficient with magnitude above
 0.45 is clipped. The activation is applied once, inside
-``PrecomputeRhsFromTargetStep``, so the iteration itself stays linear in
+``PrecomputeRhsStep``, so the iteration itself stays linear in
 ``estimate``.
 """,
     ),
@@ -257,12 +289,12 @@ Now we model a **saturating** sensor: every coefficient with magnitude above
         "code",
         """
 from functools import partial
-from frameflow.activation_functions import saturation
+from frameflow.activations import saturation
 
 sat_level = 0.45
 activation = partial(saturation, sat_level)
 
-out_sat = simple.standard_frame(frame, x, num_iters=NUM_ITERS, activation=activation)
+out_sat = ff.frame_algorithm(frame, x, num_iters=NUM_ITERS, activation=activation)
 
 raw = out_sat["trace"]["precompute_rhs"][0]["raw_coefficients"]
 rhs_c = out_sat["extras"]["rhs_coefficients"]
@@ -278,13 +310,13 @@ print(f"largest |clipped| coefficient: {float(np.max(np.abs(rhs_c))):.4f}")
         "code",
         """
 fig, ax = plt.subplots(figsize=(5.5, 3))
-err_lin = [row["error"] for row in out["trace"]["standard_frame"]]
-err_sat = [row["error"] for row in out_sat["trace"]["standard_frame"]]
+err_lin = [row["error"] for row in out["trace"]["frame_algorithm"]]
+err_sat = [row["error"] for row in out_sat["trace"]["frame_algorithm"]]
 ax.semilogy(err_lin, "C0o-", markersize=3, label="linear measurements")
 ax.semilogy(err_sat, "C3s-", markersize=3, label="saturated at ±0.45")
 ax.set_xlabel("iteration")
 ax.set_ylabel(r"$\\|x - y\\|$")
-ax.set_title("Effect of saturation on standard-frame convergence")
+ax.set_title("Effect of saturation on frame-algorithm convergence")
 ax.legend()
 ax.grid(True, alpha=0.3)
 fig.tight_layout()
@@ -294,34 +326,34 @@ fig
     (
         "markdown",
         """
-The saturated reconstruction converges to a **biased** estimate (the bias
-is the energy the activation took out of the measurements). Switching the
-viz application to ``stem_quantity="analysis_coefficients"`` shows the
-clipped values explicitly:
+## 8 — Facade vs explicit pipeline
+
+``ff.frame_algorithm`` is a three-line composition over the explicit
+pipeline. The block below is **equivalent** — running it produces an
+identical context, trace, and final estimate.
 """,
     ),
     (
         "code",
         """
-spec_an = viz.build_recovery_stem_figure_spec(
-    out_sat,
-    viz.RecoveryStemFigureConfig(
-        stem_quantity="analysis_coefficients",
-        show_rhs_stems=True,        # adds rhs_coefficients (post-activation) static stems
-        show_error_panel=True,
-        title="Saturated measurements (coefficient space)",
-    ),
-    animation=viz.AnimationTiming(fps=8.0, body_animation_seconds=2.0),
+from frameflow import make_context
+from frameflow.pipeline import frame_algorithm_steps, run
+
+steps = frame_algorithm_steps(num_iters=NUM_ITERS)
+ctx = make_context(frame, x)
+run(ctx, steps)
+
+facade = ff.frame_algorithm(frame, x, num_iters=NUM_ITERS)
+print(
+    "facade vs explicit pipeline:",
+    np.allclose(facade["estimate"], ctx.estimate),
 )
-gif_sat = tmpdir / "walkthrough_saturated.gif"
-viz.MatplotlibBackend().render(spec_an).save(gif_sat)
-display(Image(filename=str(gif_sat)))
 """,
     ),
     (
         "markdown",
         """
-## 6 — Custom step
+## 9 — Custom step
 
 Any callable with a ``name`` attribute and a ``(ctx) -> ctx`` signature is a
 ``Step``. Here we splice in a one-shot warm start that initialises the
@@ -331,7 +363,7 @@ estimate to ``½ S T* x`` (a crude midpoint) right after the precompute.
     (
         "code",
         """
-from frameflow.pipelines import standard_frame_steps
+from frameflow.pipeline import frame_algorithm_steps
 
 def warm_start(ctx):
     seed = 0.5 * ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
@@ -342,27 +374,27 @@ def warm_start(ctx):
     return ctx
 warm_start.name = "warm_start"
 
-steps = standard_frame_steps(num_iters=NUM_ITERS, alpha=None)
+steps = frame_algorithm_steps(num_iters=NUM_ITERS, alpha=None)
 steps.insert(1, warm_start)
-out_warm = simple.run(frame, x, steps)
+out_warm = ff.reconstruct(frame, x, steps)
 
 print("step names in trace:", list(out_warm["trace"].keys()))
 print(f"initial error after warm start:",
-      f"{out_warm['trace']['standard_frame'][0]['error']:.3f}")
+      f"{out_warm['trace']['frame_algorithm'][0]['error']:.3f}")
 print(f"final error:",
-      f"{out_warm['trace']['standard_frame'][-1]['error']:.3e}")
+      f"{out_warm['trace']['frame_algorithm'][-1]['error']:.3e}")
 """,
     ),
     (
         "code",
         """
 fig, ax = plt.subplots(figsize=(5.5, 3))
-err_warm = [r["error"] for r in out_warm["trace"]["standard_frame"]]
+err_warm = [r["error"] for r in out_warm["trace"]["frame_algorithm"]]
 ax.semilogy(err_lin, "C0o-", markersize=3, label="cold start (zero)")
 ax.semilogy(err_warm, "C1s-", markersize=3, label="warm start (0.5 * rhs)")
 ax.set_xlabel("iteration")
 ax.set_ylabel(r"$\\|x - y\\|$")
-ax.set_title("Effect of warm start on standard-frame convergence")
+ax.set_title("Effect of warm start on frame-algorithm convergence")
 ax.legend()
 ax.grid(True, alpha=0.3)
 fig.tight_layout()
@@ -372,12 +404,12 @@ fig
     (
         "markdown",
         """
-## 7 — Mutation log
+## 10 — Mutation log
 
 ``ReconstructionContext`` keeps an automatic **field-level audit** when
 ``autotrace_enabled`` (master switch) and ``autotrace_inplace`` (in-place
-sub-switch) are on. The result dicts also surface a final ``mutation_log``,
-which is just the entries gathered during the run.
+sub-switch) are on. The result dicts surface the slice of the log produced
+*during the run*; the full log lives on the context.
 """,
     ),
     (
@@ -390,8 +422,8 @@ kinds = [e.get("kind") for e in ml]
 from collections import Counter
 print("kinds:", dict(Counter(kinds)))
 
-# Field-by-field histograms via the helper:
-from frameflow.reconstruction_pipeline import ReconstructionContext
+# Field-by-field demo via a fresh context:
+from frameflow.pipeline import ReconstructionContext
 
 ctx = ReconstructionContext(
     frame=frame, target=out["target"], estimate=out["estimate"].copy(),
@@ -399,7 +431,6 @@ ctx = ReconstructionContext(
 ctx.mutation_log.clear()
 ctx.trace.clear()
 
-# Touch a tracked field in three ways.
 ctx.estimate[0, 0] = 1.0           # __setitem__   -> "inplace"
 ctx.estimate += 0.01               # +=            -> "inplace"
 ctx.estimate = np.zeros_like(ctx.estimate)   # whole-field assign -> "assign"
@@ -415,13 +446,14 @@ for row in ctx.mutation_log:
         """
 For large hot loops you can flip both switches off (or just
 ``autotrace_inplace=False`` to keep cheap setattr-level rows). See
-{doc}`tracing-and-mutation-log` for the full cost model.
+{doc}`tracing-and-mutation-log` for the full cost model, including the
+per-run ``pipeline_mutation_log()`` scope helper.
 """,
     ),
     (
         "markdown",
         """
-## 8 — Saving and loading
+## 11 — Saving and loading
 
 ``save_run`` produces a ``.npz`` (arrays) and a ``.trace.json`` sidecar (the
 trace + mutation log + any non-array extras). ``load_run`` rebuilds a
@@ -438,12 +470,12 @@ print(f"wrote {json_path.name} ({json_path.stat().st_size // 1024} KiB)")
 loaded = load_run(str(tmpdir / "run"))
 print()
 print("keys in LoadedRun:", sorted(loaded))
-print(f"trace rows preserved: {len(loaded['trace']['standard_frame'])}")
+print(f"trace rows preserved: {len(loaded['trace']['frame_algorithm'])}")
 
 assert np.allclose(loaded["estimate"], out["estimate"])
 err_match = (
-    loaded["trace"]["standard_frame"][-1]["error"]
-    == out["trace"]["standard_frame"][-1]["error"]
+    loaded["trace"]["frame_algorithm"][-1]["error"]
+    == out["trace"]["frame_algorithm"][-1]["error"]
 )
 print(f"errors match between save/load: {err_match}")
 """,
@@ -458,8 +490,12 @@ print(f"errors match between save/load: {err_match}")
 
 * - To learn more about...
   - Read...
-* - frames, analysis/synthesis, frame bounds, the standard frame algorithm
+* - frames, analysis/synthesis, frame bounds, the frame algorithm
   - {doc}`frames`
+* - coherence, spark, the Welch bound, and the cache
+  - {doc}`frame-metrics`
+* - the canonical dual and other derived frames
+  - {doc}`dual-frames-and-derived`
 * - writing custom steps, the ``Sequential`` / ``RepeatedStep`` combinators
   - {doc}`pipeline-and-context`
 * - all built-in activations and how to write your own
@@ -470,6 +506,8 @@ print(f"errors match between save/load: {err_match}")
   - {doc}`saving-and-loading`
 * - the visualization library
   - {doc}`visualization`
+* - what's coming next
+  - {doc}`future-work`
 ```
 """,
     ),

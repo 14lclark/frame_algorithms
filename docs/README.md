@@ -43,7 +43,7 @@ reading this on the GitHub UI you can click straight through to each guide:
   every build (`autosummary` + `autodoc`). Don't edit `docs/api/generated/`
   by hand — it's regenerated.
 - Cross-references between guides use MyST roles, e.g. `{doc}\`visualization\``,
-  `{class}\`~frameflow.frame.Frame\``, `{func}\`frameflow.simple.run\``.
+  `{class}\`~frameflow.frame.Frame\``, `{func}\`frameflow.reconstruct.frame_algorithm\``.
 - Mermaid diagrams use ``` ```{mermaid} ``` ``` blocks.
 
 ## Runnable material elsewhere

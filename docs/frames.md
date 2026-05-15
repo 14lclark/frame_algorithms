@@ -10,9 +10,10 @@ know what a frame is and just want code, skip to {doc}`pipeline-and-context`.
 
 ## What is a frame?
 
-A **frame** in a finite-dimensional real Hilbert space $V = \mathbb{R}^n$ is a
-collection of vectors $\{\varphi_k\}_{k=1}^m \subset V$ with **stable analysis**:
-there exist constants $0 < A \le B < \infty$ (the **frame bounds**) such that
+A **frame** in a finite-dimensional Hilbert space $V$ (either $\mathbb{R}^n$
+or $\mathbb{C}^n$) is a collection of vectors
+$\{\varphi_k\}_{k=1}^m \subset V$ with **stable analysis**: there exist
+constants $0 < A \le B < \infty$ (the **frame bounds**) such that
 
 ```{math}
 :label: frame-condition
@@ -49,11 +50,11 @@ of shape $(n, m)$. Then:
   - Shape
   - Meaning
 * - **Synthesis**
-  - $T : \mathbb{R}^m \to \mathbb{R}^n$
+  - $T : V^m \to V$
   - $(n, m)$
   - $T c = \sum_k c_k \varphi_k$. In code: {meth}`Frame.synthesis() <frameflow.frame.Frame.synthesis>`.
 * - **Analysis**
-  - $T^* : \mathbb{R}^n \to \mathbb{R}^m$
+  - $T^* : V \to V^m$
   - $(m, n)$
   - $(T^* x)_k = \langle x, \varphi_k \rangle$. In code: {meth}`Frame.analysis() <frameflow.frame.Frame.analysis>`.
 * - **Frame operator**
@@ -72,27 +73,27 @@ of shape $(n, m)$. Then:
 
 ```python
 import numpy as np
-from frameflow import RandomFrame
+import frameflow as ff
 
-frame = RandomFrame(dimension=4, num_frame_vecs=12, is_unit=True)
-x = np.random.randn(4, 1)
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(dimension=4, num_frame_vecs=12, is_unit=True, rng=rng)
+x = rng.standard_normal((4, 1))
 
 c = frame.analysis(x)         # T* x, shape (12, 1)
 y = frame.synthesis(c)        # S x = T T* x, shape (4, 1)
 assert frame.frame_operator.shape == (4, 4)
 ```
 
-The class never materializes $T$ as a separate Python attribute — it stores
-`_frame_vectors` (shape $(n, m)$) and computes $T^* = T^\top$ on the fly. For
-runs that revisit the frame thousands of times, that's a wash; if you want to
-cache it explicitly, do it in a {class}`~frameflow.reconstruction_pipeline.Step`.
+The class stores `_frame_vectors` (shape $(n, m)$, read-only) and computes
+$T^* = T^*$ on the fly via `T.conj().T` so the same code path is correct
+for real and complex frames.
 
-## Frame bounds and the standard-frame algorithm
+## Frame bounds and the frame algorithm
 
-The eigenvalues of $S$ give the **frame bounds**:
+The singular values of $T$ give the **frame bounds**:
 
 ```{math}
-A = \lambda_{\min}(S), \qquad B = \lambda_{\max}(S).
+A = \sigma_{\min}(T)^2, \qquad B = \sigma_{\max}(T)^2.
 ```
 
 A frame with $A = B$ is a **tight frame** (and a tight frame with $A=B=1$ is a
@@ -101,20 +102,23 @@ designs). For non-tight frames, the **standard frame algorithm** for
 reconstructing $x$ from $S x$ is:
 
 ```{math}
-:label: standard-frame
+:label: frame-algorithm
 y_0 = 0,\qquad y_{k+1} = y_k + \alpha\,(S x - S y_k),
 \qquad \alpha = \frac{2}{A + B}.
 ```
 
 This converges geometrically with rate $\rho = \frac{B - A}{B + A} \in [0, 1)$
-and is what {class}`~frameflow.reconstruction_pipeline.StandardFrameUpdateStep`
-implements. The literature also calls this **Landweber iteration**, especially
-when the measurements pass through a nonlinearity (see below). The names refer
-to the same iterative gradient step.
+and is what {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
+implements. The literature also calls this the **Landweber iteration**,
+especially when the measurements pass through a nonlinearity (see below).
+The names refer to the same iterative gradient step; the `frame_algorithm`
+naming threads through the API
+({func}`~frameflow.reconstruct.frame_algorithm`,
+{func}`~frameflow.pipeline.frame_algorithm_steps`).
 
 ### Picking $\alpha$
 
-`StandardFrameUpdateStep(alpha=…)` accepts:
+`FrameAlgorithmStep(alpha=…)` accepts:
 
 | value | result |
 |-------|--------|
@@ -125,21 +129,24 @@ to the same iterative gradient step.
 
 You can read $A$ and $B$ off a frame as
 {attr}`Frame.A <frameflow.frame.Frame.A>` and
-{attr}`Frame.B <frameflow.frame.Frame.B>`. They are computed lazily by
-{meth}`~frameflow.frame.Frame.calculate_frame_bounds`, which calls
-{func}`numpy.linalg.eigvalsh` on the frame operator.
+{attr}`Frame.B <frameflow.frame.Frame.B>`. They are part of the **eagerly
+populated** metric cache (`frame_bounds` is computed in `Frame.__init__`
+via SVD, alongside `frame_operator`, `gram_matrix`, and `welch_bound`).
 
 ```python
 frame.A, frame.B    # (lower_bound, upper_bound)
 2.0 / (frame.A + frame.B)  # what the default alpha resolves to
 ```
 
+For the full metric suite — `coherence`, `spark`, `rank`, `welch_bound` —
+see {doc}`frame-metrics`.
+
 ## Activations: making the measurements nonlinear
 
-The standard-frame iteration assumes we measure $S x$ exactly. In practice
-sensors **saturate**, **threshold**, or **rectify** their inputs. We model
-this by inserting a coefficient-space nonlinearity $f$ before re-synthesizing
-the target:
+The frame algorithm assumes we measure $S x$ exactly. In practice sensors
+**saturate**, **threshold**, or **rectify** their inputs. We model this by
+inserting a coefficient-space nonlinearity $f$ before re-synthesizing the
+target:
 
 ```{math}
 \text{rhs} = S \bigl( f(T^* x) \bigr),
@@ -147,10 +154,10 @@ the target:
 
 and then iterating $y_{k+1} = y_k + \alpha (\text{rhs} - S T^* y_k)$ exactly
 as before. In `frameflow`, $f$ is a
-{data}`~frameflow.reconstruction_pipeline.CoefficientTransform` —
+{data}`~frameflow.pipeline.protocols.CoefficientTransform` —
 `(coefficients) -> (new_coefficients, metadata_dict)` — and the built-ins
 (`saturation`, `relu`, `gate`, `band_removal_clip`,
-`band_removal_shift`) live in {mod}`frameflow.activation_functions`. See
+`band_removal_shift`) live in {mod}`frameflow.activations`. See
 {doc}`activation-functions` for the full catalogue and how to write your
 own.
 
@@ -160,17 +167,24 @@ flowchart LR
     C0 -->|f activation| C1(modified coefficients)
     C1 -->|S| RHS([rhs in signal space])
     Y0((y = 0)) --> IT
-    RHS --> IT[StandardFrameUpdateStep]
+    RHS --> IT[FrameAlgorithmStep]
     IT -->|y + α residual| IT
     IT --> EST((estimate y))
 ```
 
 The two halves are decoupled cleanly: the activation lives in the
 **precompute** step
-({class}`~frameflow.reconstruction_pipeline.PrecomputeRhsFromTargetStep`) that
-fixes `rhs` once; the iterations
-({class}`~frameflow.reconstruction_pipeline.StandardFrameUpdateStep`) stay
-linear in $y$.
+({class}`~frameflow.pipeline.steps.PrecomputeRhsStep`) that fixes
+`rhs` once; the iterations
+({class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`) stay linear
+in $y$.
+
+```{note}
+The built-in activations are **real-only**. They raise `TypeError` on
+complex coefficients because their sign / inequality semantics don't
+extend naturally. Complex frames can still be used everywhere else; see
+{doc}`future-work` for the planned complex-aware activation library.
+```
 
 ## The frames `frameflow` ships
 
@@ -181,18 +195,29 @@ linear in $y$.
   - What it is
 * - {class}`~frameflow.frame.Frame`
   - Generic frame. You supply the $(n, m)$ matrix of vectors. Frame bounds
-    are computed by default (set `compute_frame_bounds=False` for very large
-    designs).
+    and the operator + gramian are eagerly populated (pass
+    `compute_eager_metrics=False` for very large designs).
 * - {class}`~frameflow.frame.RandomFrame`
   - Frame of i.i.d.\ Gaussian columns, optionally normalized to unit length.
-    The default in examples; great for sanity-checking algorithms because the
-    frame bounds concentrate.
+    Pass `dtype=np.complex128` for a complex frame; pass `rng=` for
+    reproducibility. The default in examples; great for sanity-checking
+    algorithms because the frame bounds concentrate.
 * - {class}`~frameflow.frame.ParsevalFrame`
-  - Marker subclass for Parseval frames (when you build one, e.g. by
-    projecting an orthonormal basis to a subspace). No extra logic yet — the
-    standard-frame iteration with $\alpha = 1$ converges in one step on a
-    Parseval frame.
+  - Stub for Parseval-frame constructors (e.g. projection of an ONB to a
+    subspace). Currently raises `NotImplementedError`; see
+    {doc}`future-work`. A Parseval frame has $S = I$, so the frame
+    algorithm with $\alpha = 1$ converges in one step.
 ```
+
+### Complex frames
+
+`Frame.__init__` accepts both real (`np.floating`) and complex
+(`np.complexfloating`) dtypes. Construct a complex random frame with
+`RandomFrame(n, m, dtype=np.complex128, rng=rng)`, and use
+`frame.is_complex` to branch in user code. All frame metrics and the
+canonical dual use `T.conj().T` and are correct for both cases. The
+built-in activations and `viz` backends remain real-only — see
+{doc}`future-work` for the planned complex-aware extensions.
 
 Building a custom frame is a one-liner:
 
@@ -213,25 +238,26 @@ exactly. We can simulate that:
 ```python
 import numpy as np
 from frameflow import Frame
-from frameflow.reconstruction_pipeline import (
-    PrecomputeRhsFromTargetStep,
-    StandardFrameUpdateStep,
+from frameflow.pipeline import (
+    FrameAlgorithmStep,
+    PrecomputeRhsStep,
     ReconstructionContext,
-    run_pipeline,
+    run,
 )
 
-# Stack the first 4 columns of an 8x8 identity — they form a Parseval frame
+# Stack the first 4 rows of an 8x8 identity — they form a Parseval frame
 # for R^4 (projection of an ONB).
 T = np.eye(8)[:4, :]            # (4, 8)
 frame = Frame(T)
 
-x = np.random.randn(4, 1)
+rng = np.random.default_rng(0)
+x = rng.standard_normal((4, 1))
 ctx = ReconstructionContext(
-    frame=frame, target=x, estimate=np.zeros_like(x)
+    frame=frame, target=x, estimate=np.zeros_like(x),
 )
-run_pipeline(ctx, [
-    PrecomputeRhsFromTargetStep("precompute"),
-    StandardFrameUpdateStep("standard_frame", alpha=1.0),
+run(ctx, [
+    PrecomputeRhsStep("precompute"),
+    FrameAlgorithmStep("frame_algorithm", alpha=1.0),
 ])
 np.allclose(ctx.estimate, x)   # True
 ```
@@ -249,5 +275,5 @@ in.
 - {mod}`frameflow.frame` — the module reference; every method and attribute.
 
 For background on frame theory in general, the canonical references are
-*Daubechies (1992)* and *Casazza & Kutyniok (2013)*; the standard-frame
+*Daubechies (1992)* and *Casazza & Kutyniok (2013)*; the standard frame
 algorithm appears in Christensen's introductory textbook on frames.

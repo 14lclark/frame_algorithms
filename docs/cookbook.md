@@ -13,16 +13,15 @@ relevant deeper docs.
 
 ```python
 import numpy as np
-from frameflow import RandomFrame, simple
+import frameflow as ff
 
 errors = []
 for seed in range(10):
-    np.random.seed(seed)
-    frame = RandomFrame(8, 24, is_unit=True)
-    x = np.random.randn(8, 1)
-    x /= np.linalg.norm(x)
-    out = simple.standard_frame(frame, x, num_iters=20)
-    errors.append(out["trace"]["standard_frame"][-1]["error"])
+    rng = np.random.default_rng(seed)
+    frame = ff.RandomFrame(8, 24, is_unit=True, rng=rng)
+    x = ff.random_unit_vector(8, rng=rng)
+    out = ff.frame_algorithm(frame, x, num_iters=20)
+    errors.append(out["trace"]["frame_algorithm"][-1]["error"])
 
 print("median final error:", float(np.median(errors)))
 ```
@@ -32,26 +31,26 @@ See {doc}`pipeline-and-context` for how the trace is structured.
 ## Add a custom step to the standard pipeline
 
 ```python
-from frameflow import simple
-from frameflow.pipelines import standard_frame_steps
-from frameflow.reconstruction_pipeline import VectorMapStep
+import frameflow as ff
+from frameflow.pipeline import frame_algorithm_steps
+from frameflow.pipeline import VectorMapStep
 
 def project_unit(vec):
     """Normalise an estimate back to the unit sphere; return (vec, meta)."""
     n = np.linalg.norm(vec)
     return (vec / n if n > 0 else vec), {"norm_before": float(n)}
 
-steps = standard_frame_steps(20, alpha=None)
+steps = frame_algorithm_steps(20, alpha=None)
 # Project after every standard-frame update by interleaving:
 projection = VectorMapStep("project_unit", vector_field="estimate", transform=project_unit)
-steps = standard_frame_steps(1, alpha=None)[:1] + [
+steps = frame_algorithm_steps(1, alpha=None)[:1] + [
     s for _ in range(20) for s in [
-        standard_frame_steps(1, alpha=None)[1].inner,  # the unwrapped update step
+        frame_algorithm_steps(1, alpha=None)[1].inner,  # the unwrapped update step
         projection,
     ]
 ]
 
-out = simple.run(frame, x, steps)
+out = ff.reconstruct(frame, x, steps)
 ```
 
 See {doc}`pipeline-and-context` for `Sequential` and `RepeatedStep` —
@@ -62,8 +61,8 @@ they're usually cleaner than the splicing above.
 For quick experiments you don't want to write a class for:
 
 ```python
-from frameflow import simple
-from frameflow.pipelines import standard_frame_steps
+import frameflow as ff
+from frameflow.pipeline import frame_algorithm_steps
 
 def warm_start(ctx):
     ctx.estimate = 0.5 * ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
@@ -71,25 +70,25 @@ def warm_start(ctx):
     return ctx
 warm_start.name = "warm_start"
 
-steps = standard_frame_steps(20, alpha=None)
+steps = frame_algorithm_steps(20, alpha=None)
 steps.insert(1, warm_start)         # right after precompute_rhs
-out = simple.run(frame, x, steps)
+out = ff.reconstruct(frame, x, steps)
 ```
 
 Any callable with a `name` attribute and `(ctx) -> ctx` signature is a
-{class}`~frameflow.reconstruction_pipeline.Step`.
+{class}`~frameflow.pipeline.protocols.Step`.
 
 ## Watch a specific coefficient evolve
 
 ```python
 import numpy as np
-from frameflow import simple
+import frameflow as ff
 from frameflow.viz.trace_extract import stack_field_from_trace
 
-out = simple.standard_frame(frame, x, num_iters=20)
+out = ff.frame_algorithm(frame, x, num_iters=20)
 coeffs = stack_field_from_trace(
     out["trace"],
-    step_name="standard_frame",
+    step_name="frame_algorithm",
     key="analysis_coefficients",
 )
 # coeffs.shape == (num_iters, m)
@@ -105,7 +104,7 @@ coeff_3_history = coeffs[:, 3]      # value of T*y for the 4th frame vector
 ```python
 from frameflow import viz
 
-errs = [row["error"] for row in out["trace"]["standard_frame"]]
+errs = [row["error"] for row in out["trace"]["frame_algorithm"]]
 spec = viz.FigureSpec(
     panels=(
         viz.make_growing_trace_panel(
@@ -135,7 +134,7 @@ from frameflow import viz
 specs_per_run = []
 for activation_label, activation in [("linear", None),
                                      ("saturated", partial(saturation, 0.8))]:
-    out = simple.standard_frame(frame, x, num_iters=20, activation=activation)
+    out = ff.frame_algorithm(frame, x, num_iters=20, activation=activation)
     specs_per_run.append(viz.build_recovery_stem_figure_spec(
         out,
         viz.RecoveryStemFigureConfig(title=activation_label),
@@ -170,18 +169,19 @@ savemat("outputs/exp1.mat", {
     "estimate": run["estimate"],
     "target":   run["target"],
     "rhs":      run["extras"].get("rhs"),
-    "errors":   np.array([r["error"] for r in run["trace"]["standard_frame"]]),
+    "errors":   np.array([r["error"] for r in run["trace"]["frame_algorithm"]]),
 })
 ```
 
 ## Inspect every in-place mutation of `ctx.estimate`
 
 ```python
-from frameflow import RandomFrame
-from frameflow.reconstruction_pipeline import ReconstructionContext
+import frameflow as ff
+from frameflow.pipeline import ReconstructionContext
 
-frame = RandomFrame(4, 10, is_unit=True)
-x = np.random.randn(4, 1)
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(4, 10, is_unit=True, rng=rng)
+x = ff.random_unit_vector(4, rng=rng)
 ctx = ReconstructionContext(frame=frame, target=x, estimate=np.zeros_like(x))
 
 ctx.estimate[0, 0] = 1.0              # in-place write
@@ -233,7 +233,7 @@ inside `save()` so manual `set_snapshot` calls survive), see
 
 ```python
 loaded = load_run("outputs/exp1")
-errors = [row["error"] for row in loaded["trace"]["standard_frame"]]
+errors = [row["error"] for row in loaded["trace"]["frame_algorithm"]]
 ```
 
 The trace is rich enough that you can reproduce most diagnostics without
@@ -243,7 +243,7 @@ the iteration or rebuild `viz` figures that pull `frame`-derived data.
 ## Cap runtime in tests
 
 ```python
-from frameflow.reconstruction_pipeline import ReconstructionContext
+from frameflow.pipeline import ReconstructionContext
 
 ctx = ReconstructionContext(
     frame=frame, target=x, estimate=np.zeros_like(x),

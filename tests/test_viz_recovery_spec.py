@@ -52,7 +52,7 @@ def _signal_result(num_iters: int = 3) -> dict[str, Any]:
     return {
         "target": target,
         "trace": {
-            "standard_frame": rows,
+            "frame_algorithm": rows,
             "precompute_rhs": pre,
         },
         "extras": extras,
@@ -71,13 +71,13 @@ def test_recovery_error_timeseries_with_offset_one() -> None:
     y = recovery_estimate_timeseries(res["trace"])
     e = recovery_error_timeseries(res["trace"], tgt, y)
     assert e.shape == (3,)
-    assert e[1] == pytest.approx(res["trace"]["standard_frame"][0]["error"])
-    assert e[2] == pytest.approx(res["trace"]["standard_frame"][1]["error"])
+    assert e[1] == pytest.approx(res["trace"]["frame_algorithm"][0]["error"])
+    assert e[2] == pytest.approx(res["trace"]["frame_algorithm"][1]["error"])
 
 
 def test_recovery_error_timeseries_without_offset() -> None:
     trace: dict[str, list[dict[str, Any]]] = {
-        "standard_frame": [{"estimate": np.array([1.0, 0.0]), "error": 1.25}]
+        "frame_algorithm": [{"estimate": np.array([1.0, 0.0]), "error": 1.25}]
     }
     y = recovery_estimate_timeseries(trace)
     tgt = np.array([1.0, 2.0])
@@ -106,7 +106,7 @@ def test_recovery_analysis_coefficient_timeseries() -> None:
                 "rhs_coefficients": np.array([0.5, 2.0]),
             }
         ],
-        "standard_frame": [
+        "frame_algorithm": [
             {"analysis_coefficients": np.array([0.1, 0.2])},
             {"analysis_coefficients": np.array([0.3, 0.4])},
         ],

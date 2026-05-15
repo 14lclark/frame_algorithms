@@ -5,19 +5,77 @@
 :depth: 2
 ```
 
-{mod}`frameflow.viz` is a **backend-agnostic plotting library** built on
-plain dataclasses, with **applications** (currently
-{mod}`~frameflow.viz.applications.recovery_stem`) that turn a frameflow run
-into a ready-made figure. The same description renders to **matplotlib**
-(static images, GIFs, MP4s) or **bokeh** (interactive HTML with a snapshot
-slider), and the rendered figure stays **live** so you can decorate it before
-or after saving.
+`frameflow` has two visualisation layers:
+
+- **High-level wrappers** on the `frameflow` facade
+  ({func}`~frameflow.reconstruct.plot_recovery_stems`,
+  {func}`~frameflow.reconstruct.plot_error_trace`,
+  {func}`~frameflow.reconstruct.plot_coefficients`). Each is a one-line
+  wrapper over the spec-builder + backend dance below, returns the *live*
+  backend handle, and is the right starting point for 90 % of cases.
+- A **backend-agnostic plotting library** ({mod}`frameflow.viz`) built on
+  plain dataclasses, with **applications** (currently
+  {mod}`~frameflow.viz.applications.recovery_stem`) that turn a frameflow
+  result into a ready-made figure. The same description renders to
+  **matplotlib** (static images, GIFs, MP4s) or **bokeh** (interactive HTML
+  with a snapshot slider).
 
 ```{tip}
-If you only want the one-line recovery animation, jump to
-[Recovery stem application](#recovery-stem-application). The other sections
-explain how to build your own figures.
+If you only want a quick GIF or PNG, use the wrappers below. Drop down to
+[`FigureSpec` and its pieces](#figurespec-and-its-pieces) when you want
+multi-panel layouts, custom glyphs, or your own backend.
 ```
+
+## High-level wrappers
+
+Each wrapper composes a `FigureSpec`, renders it with the chosen backend,
+optionally writes it to disk, and returns the rendered figure so you can
+keep customising:
+
+```python
+import frameflow as ff
+
+out = ff.frame_algorithm(frame, x, num_iters=20)
+
+# Animated stem plot (signal or coefficient space).
+fig = ff.plot_recovery_stems(
+    out, "recovery.gif",
+    stem_quantity="signal",            # or "analysis_coefficients"
+    show_rhs_stems=True,
+    animation_seconds=4.0,
+)
+# fig is a frameflow.viz.MatplotlibRenderedFigure — figure, axes_by_name, etc.
+
+# Static semilog-y error trace.
+ff.plot_error_trace(out, "error.png", log_y=True)
+
+# Static stem of analysis coefficients at one snapshot.
+ff.plot_coefficients(out, "coefficients.png", snapshot_index=-1)
+```
+
+Every wrapper accepts `backend="bokeh"` for the interactive HTML output and
+takes additional keyword arguments forwarded to the underlying spec config.
+For **complex-valued frames**, convert coefficients to real values
+(`np.abs`, `np.real`, …) before plotting; the built-in stem renderers draw
+real-valued data only.
+
+### Looking under the hood
+
+Each wrapper's docstring shows the exact `viz` composition it expands to,
+e.g. {func}`~frameflow.reconstruct.plot_recovery_stems` is equivalent to::
+
+    from frameflow import viz
+    spec = viz.build_recovery_stem_figure_spec(
+        result,
+        viz.RecoveryStemFigureConfig(stem_quantity=..., show_rhs_stems=..., ...),
+        animation=viz.AnimationTiming(body_animation_seconds=...),
+    )
+    rendered = viz.MatplotlibBackend().render(spec)
+    rendered.save(path)
+    return rendered
+
+So when you outgrow the wrappers, you can paste that block into your script
+and start customising the spec.
 
 ## Mental model
 
@@ -56,29 +114,31 @@ The four layers:
   - *How* to draw — render a `FigureSpec` to a live figure handle.
 * - **Applications**
   - {mod}`frameflow.viz.applications.recovery_stem`
-  - Domain glue (e.g. `recovery_stem` reads a `simple.run` result).
+  - Domain glue (e.g. `recovery_stem` reads a
+    {class}`~frameflow.reconstruct.RunResult`).
 ```
 
 Everything except `applications/` is **domain-agnostic**: no references to
 "estimate", "rhs", or anything else specific to frame reconstruction. You can
 use a `FigureSpec` + a backend to plot anything that fits the
-**stem / line / scatter ×  static / per-snapshot / growing-prefix** matrix.
+**stem / line / scatter × static / per-snapshot / growing-prefix** matrix.
 
 ## Recovery stem application
 
 The fast path for a frameflow run: one helper builds a complete
-[`FigureSpec`](#figurespec-and-its-pieces), one backend renders it.
+[`FigureSpec`](#figurespec-and-its-pieces), one backend renders it. This is
+what {func}`~frameflow.reconstruct.plot_recovery_stems` wraps.
 
 ```python
 import numpy as np
-from frameflow import RandomFrame, simple, viz
-from frameflow.pipelines import standard_frame_steps
+import frameflow as ff
+from frameflow import viz
+from frameflow.pipeline import frame_algorithm_steps
 
-np.random.seed(0)
-frame = RandomFrame(8, 24, is_unit=True)
-x = np.random.randn(8, 1)
-x = x / np.linalg.norm(x)
-out = simple.run(frame, x, standard_frame_steps(20, alpha=None))
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(8, 24, is_unit=True, rng=rng)
+x = ff.random_unit_vector(8, rng=rng)
+out = ff.reconstruct(frame, x, frame_algorithm_steps(20, alpha=None))
 
 spec = viz.build_recovery_stem_figure_spec(
     out,
@@ -115,7 +175,8 @@ recovery-specific knob; pass the defaults
     optionally `rhs_coefficients`, and `T* y` per iteration with snapshot 0
     being the activated coefficients).
 * - `step_name`, `precompute_step_name`
-  - Trace keys; defaults match {func}`frameflow.pipelines.standard_frame_steps`.
+  - Trace keys; defaults match
+    {func}`frameflow.pipeline.frame_algorithm_steps`.
 * - `target`
   - Override the signal-space reference (defaults to `result["target"]`).
 * - `show_rhs_stems`
@@ -481,6 +542,10 @@ package layout, so unit tests don't drag in matplotlib unless they need it:
 * - ``tests/test_viz_backend_bokeh.py``
   - Render → HTML, slider wiring
   - yes (bokeh, ``importorskip``)
+* - ``tests/test_reconstruct_plots.py``
+  - High-level wrappers: `plot_recovery_stems`, `plot_error_trace`,
+    `plot_coefficients`
+  - yes (matplotlib)
 ```
 
 The same split is recommended for downstream code: keep your spec builders

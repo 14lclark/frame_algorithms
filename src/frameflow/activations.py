@@ -1,3 +1,14 @@
+"""Coefficient activation functions for analysis-side measurements.
+
+All built-ins in this module are **real-only**: they use comparisons and
+sign extraction that don't generalise straightforwardly to complex
+coefficients. Each function calls :func:`_require_real_coefficients`
+first and raises ``TypeError`` on complex input. To use complex frames
+with activations, write your own callable (e.g. a magnitude-based
+saturation) — see ``docs/future-work.md`` for the planned complex-aware
+activation library.
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -5,11 +16,39 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+__all__ = [
+    "band_removal_clip",
+    "band_removal_shift",
+    "gate",
+    "relu",
+    "saturation",
+]
+
+
+def _require_real_coefficients(
+    coefficients: npt.NDArray[Any],
+    activation_name: str,
+) -> None:
+    """Raise ``TypeError`` if ``coefficients`` is complex-valued.
+
+    The built-in activations rely on sign / inequality semantics that
+    only make sense for real values. Complex-frame users should provide
+    their own activation.
+    """
+    if np.issubdtype(coefficients.dtype, np.complexfloating):
+        raise TypeError(
+            f"{activation_name} expects real-valued coefficients; "
+            f"received complex dtype {coefficients.dtype}. Write a custom "
+            "magnitude- or phase-aware activation for complex frames."
+        )
+
 
 def saturation(
     saturation_value: float,
     vector: npt.NDArray[np.floating[Any]],
 ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any]]:
+    """Clip coefficient magnitudes to ``saturation_value`` (real-only)."""
+    _require_real_coefficients(vector, "saturation")
     abs_vec = abs(vector)
     sign = np.where(vector == 0, 0, vector / abs_vec)
     condition = abs_vec >= saturation_value
@@ -22,6 +61,8 @@ def relu(
     bias: npt.NDArray[np.floating[Any]],
     vector: npt.NDArray[np.floating[Any]],
 ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any]]:
+    """Rectified-linear measurement with an additive bias (real-only)."""
+    _require_real_coefficients(vector, "relu")
     condition = vector < 0
     unbiased = bias == 0
     measurements = np.where(condition, 0, vector) - bias
@@ -33,6 +74,8 @@ def gate(
     threshold: float,
     vector: npt.NDArray[np.floating[Any]],
 ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any]]:
+    """Zero out coefficients below ``threshold`` (real-only)."""
+    _require_real_coefficients(vector, "gate")
     condition = vector < threshold
     measurements = np.where(condition, 0, vector)
     indices = {
@@ -46,8 +89,8 @@ def band_removal_clip(
     upper_threshold: float,
     vector: npt.NDArray[np.floating[Any]],
 ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any]]:
-    """Clip coefficients lying in ``[lower_threshold, upper_threshold)`` down to
-    ``lower_threshold``; leave everything else untouched."""
+    """Clip coefficients in ``[lower, upper)`` down to ``lower`` (real-only)."""
+    _require_real_coefficients(vector, "band_removal_clip")
     condition = (lower_threshold <= vector) & (vector < upper_threshold)
     measurements = np.where(condition, lower_threshold, vector)
     indices = {"in_band_indices": condition}
@@ -59,9 +102,8 @@ def band_removal_shift(
     upper_threshold: float,
     vector: npt.NDArray[np.floating[Any]],
 ) -> tuple[npt.NDArray[np.floating[Any]], dict[str, Any]]:
-    """Clip the ``[lower_threshold, upper_threshold)`` band as in
-    :func:`band_removal_clip`, then shift above-band coefficients down by
-    ``lower_threshold`` so the band gap closes."""
+    """Clip then shift above-band coefficients down by ``lower`` (real-only)."""
+    _require_real_coefficients(vector, "band_removal_shift")
     condition1 = (lower_threshold <= vector) & (vector < upper_threshold)
     measurements = np.where(condition1, lower_threshold, vector)
     condition2 = measurements > lower_threshold

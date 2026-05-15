@@ -6,13 +6,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from frameflow import RandomFrame
-from frameflow.pipelines import standard_frame_steps
-from frameflow.reconstruction_pipeline import (
+import frameflow as ff
+from frameflow.linalg import as_column
+from frameflow.pipeline import (
     ReconstructionContext,
     Step,
-    as_column,
-    run_pipeline,
+    frame_algorithm_steps,
+    run,
 )
 
 
@@ -32,16 +32,15 @@ class NormalizeEstimateStep:
 
 
 def main() -> None:
-    np.random.seed(0)
+    rng = np.random.default_rng(0)
     dim, m = 5, 14
-    frame = RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True)
-    x = np.random.randn(dim, 1)
-    x = x / np.linalg.norm(x)
+    frame = ff.RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True, rng=rng)
+    x = ff.random_unit_vector(dim, rng=rng)
 
-    steps: list[Step] = [*standard_frame_steps(4), NormalizeEstimateStep("renorm")]
+    steps: list[Step] = [*frame_algorithm_steps(4), NormalizeEstimateStep("renorm")]
     y0 = np.zeros_like(x)
     ctx = ReconstructionContext(frame=frame, target=x, estimate=y0)
-    run_pipeline(ctx, steps)
+    run(ctx, steps)
     print("trace keys:", sorted(ctx.trace.keys()))
 
 

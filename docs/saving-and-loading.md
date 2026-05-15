@@ -39,16 +39,16 @@ NumPy's `.npz` format is excellent for arrays but lacks rich support for
 
 ```{mermaid}
 flowchart LR
-    R[SimpleRunResult or ReconstructionContext]
+    R[RunResult or ReconstructionContext]
     R -->|save_run| NPZ[(base.npz)]
     R -->|save_run| J[(base.trace.json)]
     NPZ -->|load_run| L[LoadedRun TypedDict]
     J -->|load_run| L
 ```
 
-`save_run` accepts **either** a {class}`~frameflow.simple.SimpleRunResult`
-dict (what {mod}`frameflow.simple` returns) **or** a
-{class}`~frameflow.reconstruction_pipeline.ReconstructionContext` (what the
+`save_run` accepts **either** a {class}`~frameflow.reconstruct.RunResult`
+dict (what {mod}`frameflow.reconstruct` returns) **or** a
+{class}`~frameflow.pipeline.context.ReconstructionContext` (what the
 composable API returns). Both surfaces produce the same on-disk format.
 
 ## What gets written
@@ -193,13 +193,13 @@ frame = RandomFrame(8, 24, is_unit=True)
 x = np.random.randn(8, 1)
 x /= np.linalg.norm(x)
 
-out = simple.standard_frame(frame, x, num_iters=20)
+out = ff.frame_algorithm(frame, x, num_iters=20)
 save_run("outputs/run1", out)
 
 loaded = load_run("outputs/run1")
 assert np.allclose(loaded["estimate"], out["estimate"])
-assert loaded["trace"]["standard_frame"][-1]["error"] == \
-       out["trace"]["standard_frame"][-1]["error"]
+assert loaded["trace"]["frame_algorithm"][-1]["error"] == \
+       out["trace"]["frame_algorithm"][-1]["error"]
 ```
 
 The trace, mutation log, and extras all survive verbatim. Any object that
@@ -213,8 +213,8 @@ If you want to continue iterating from a saved run:
 
 ```python
 from frameflow import RandomFrame, load_run
-from frameflow.reconstruction_pipeline import ReconstructionContext, run_pipeline
-from frameflow.pipelines import standard_frame_steps
+from frameflow.pipeline import ReconstructionContext, run
+from frameflow.pipeline import frame_algorithm_steps
 
 loaded = load_run("outputs/run1")
 # You'll need the original frame from somewhere — save/load doesn't capture it.
@@ -225,7 +225,7 @@ ctx = ReconstructionContext(
     estimate=loaded["estimate"].copy(),
 )
 ctx.extras.update(loaded["extras"])
-run_pipeline(ctx, standard_frame_steps(5, alpha=None))
+run(ctx, frame_algorithm_steps(5, alpha=None))
 ```
 
 ```{warning}
@@ -259,8 +259,8 @@ step's payloads into a record array before saving — `pandas` is a quick way:
 
 ```python
 import pandas as pd
-df = pd.DataFrame(run["trace"]["standard_frame"])
-savemat("standard_frame_trace.mat", {"trace": df.to_records(index=False)})
+df = pd.DataFrame(run["trace"]["frame_algorithm"])
+savemat("frame_algorithm_trace.mat", {"trace": df.to_records(index=False)})
 ```
 
 `frameflow.io` deliberately stays MATLAB-agnostic so you can pick the

@@ -2,6 +2,11 @@
 ndarray subclass that forwards in-place writes to ``ReconstructionContext``.
 
 ``weakref`` avoids reference cycles (context holds arrays; arrays only weakly point back).
+
+Note: ``frameflow.frame.Frame`` instances are **never** wrapped with this
+subclass — their ``frame_vectors`` are stored as ordinary read-only NumPy
+arrays. Only the rolling context fields (``estimate``, ``target``,
+``coefficients``) are wrapped, and only inside an active pipeline run.
 """
 
 from __future__ import annotations
@@ -11,6 +16,12 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+
+__all__ = [
+    "TracingNDArray",
+    "as_tracing_ndarray",
+    "strip_tracing_subtype",
+]
 
 
 class TracingNDArray(np.ndarray):

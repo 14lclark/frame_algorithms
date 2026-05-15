@@ -1,4 +1,4 @@
-"""Smoke tests for the simple standard-frame API and pipeline invariants."""
+"""Tests for the standard frame algorithm via the new reconstruct facade."""
 
 from __future__ import annotations
 
@@ -6,28 +6,32 @@ from pathlib import Path
 
 import numpy as np
 
-from frameflow import RandomFrame, simple
+import frameflow as ff
 from frameflow.io import load_run, save_run
-from frameflow.pipelines import standard_frame_steps
-from frameflow.reconstruction_pipeline import (
-    PrecomputeRhsFromTargetStep,
+from frameflow.linalg import as_column
+from frameflow.pipeline import (
+    FrameAlgorithmStep,
+    PrecomputeRhsStep,
     ReconstructionContext,
-    StandardFrameUpdateStep,
-    as_column,
-    run_pipeline,
+    frame_algorithm_steps,
+    run,
 )
 
 
-def test_standard_frame_trace_and_rhs() -> None:
-    np.random.seed(0)
-    frame = RandomFrame(5, 12, is_unit=True)
-    x = np.random.randn(5, 1)
+def _rng(seed: int) -> np.random.Generator:
+    return np.random.default_rng(seed)
+
+
+def test_frame_algorithm_trace_and_rhs() -> None:
+    rng = _rng(0)
+    frame = ff.RandomFrame(5, 12, rng=rng)
+    x = rng.standard_normal((5, 1))
     x = x / np.linalg.norm(x)
-    out = simple.standard_frame(frame, x, num_iters=8)
+    out = ff.frame_algorithm(frame, x, num_iters=8)
     assert "precompute_rhs" in out["trace"]
-    assert "standard_frame" in out["trace"]
-    assert len(out["trace"]["standard_frame"]) == 8
-    sf0 = out["trace"]["standard_frame"][0]
+    assert "frame_algorithm" in out["trace"]
+    assert len(out["trace"]["frame_algorithm"]) == 8
+    sf0 = out["trace"]["frame_algorithm"][0]
     for key in (
         "estimate_before",
         "analysis_coefficients",
@@ -45,34 +49,34 @@ def test_standard_frame_trace_and_rhs() -> None:
 
 
 def test_precompute_rhs_sets_extras() -> None:
-    np.random.seed(1)
-    frame = RandomFrame(4, 9, is_unit=True)
-    target = as_column(np.random.randn(4, 1))
+    rng = _rng(1)
+    frame = ff.RandomFrame(4, 9, rng=rng)
+    target = as_column(rng.standard_normal((4, 1)))
     y0 = np.zeros_like(target)
     ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    step = PrecomputeRhsFromTargetStep("pre")
+    step = PrecomputeRhsStep("pre")
     step(ctx)
     assert "rhs" in ctx.extras
     assert "rhs_coefficients" in ctx.extras
 
 
-def test_pipelines_run_matches_standard_frame() -> None:
-    np.random.seed(2)
-    frame = RandomFrame(6, 14, is_unit=True)
-    x = np.random.randn(6, 1)
+def test_pipeline_run_matches_facade() -> None:
+    rng = _rng(2)
+    frame = ff.RandomFrame(6, 14, rng=rng)
+    x = rng.standard_normal((6, 1))
     x = x / np.linalg.norm(x)
-    steps = standard_frame_steps(7, alpha=None)
-    a = simple.run(frame, x, steps)
-    b = simple.standard_frame(frame, x, num_iters=7, alpha=None)
+    steps = frame_algorithm_steps(7, alpha=None)
+    a = ff.reconstruct(frame, x, steps)
+    b = ff.frame_algorithm(frame, x, num_iters=7, alpha=None)
     np.testing.assert_allclose(a["estimate"], b["estimate"], rtol=0, atol=1e-12)
 
 
 def test_mutation_autotrace_on_estimate() -> None:
-    np.random.seed(4)
-    frame = RandomFrame(5, 11, is_unit=True)
-    x = np.random.randn(5, 1)
+    rng = _rng(4)
+    frame = ff.RandomFrame(5, 11, rng=rng)
+    x = rng.standard_normal((5, 1))
     x = x / np.linalg.norm(x)
-    out = simple.standard_frame(frame, x, num_iters=6)
+    out = ff.frame_algorithm(frame, x, num_iters=6)
     est_events = [
         e for e in out["mutation_log"] if e["field"] == "estimate" and e.get("kind") == "assign"
     ]
@@ -82,12 +86,12 @@ def test_mutation_autotrace_on_estimate() -> None:
 
 
 def test_inplace_setitem_logged() -> None:
-    np.random.seed(6)
-    frame = RandomFrame(3, 7, is_unit=True)
-    target = as_column(np.random.randn(3, 1))
+    rng = _rng(6)
+    frame = ff.RandomFrame(3, 7, rng=rng)
+    target = as_column(rng.standard_normal((3, 1)))
     y0 = np.zeros_like(target)
     ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    run_pipeline(ctx, standard_frame_steps(1))
+    run(ctx, frame_algorithm_steps(1))
     n = len(ctx.mutation_log)
     ctx.estimate[0, 0] = 3.14
     assert len(ctx.mutation_log) == n + 1
@@ -96,12 +100,12 @@ def test_inplace_setitem_logged() -> None:
 
 
 def test_inplace_ufunc_out_logged() -> None:
-    np.random.seed(7)
-    frame = RandomFrame(3, 7, is_unit=True)
-    target = as_column(np.random.randn(3, 1))
+    rng = _rng(7)
+    frame = ff.RandomFrame(3, 7, rng=rng)
+    target = as_column(rng.standard_normal((3, 1)))
     y0 = np.zeros_like(target)
     ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    run_pipeline(ctx, standard_frame_steps(1))
+    run(ctx, frame_algorithm_steps(1))
     n = len(ctx.mutation_log)
     np.add(ctx.estimate, 0.5, out=ctx.estimate)
     assert len(ctx.mutation_log) == n + 1
@@ -109,29 +113,29 @@ def test_inplace_ufunc_out_logged() -> None:
 
 
 def test_mutation_autotrace_disabled() -> None:
-    np.random.seed(5)
-    frame = RandomFrame(4, 9, is_unit=True)
-    target = as_column(np.random.randn(4, 1))
+    rng = _rng(5)
+    frame = ff.RandomFrame(4, 9, rng=rng)
+    target = as_column(rng.standard_normal((4, 1)))
     y0 = np.zeros_like(target)
     ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
     ctx.autotrace_enabled = False
-    PrecomputeRhsFromTargetStep("pre")(ctx)
-    StandardFrameUpdateStep("lb", alpha=0.1)(ctx)
+    PrecomputeRhsStep("pre")(ctx)
+    FrameAlgorithmStep("fa", alpha=0.1)(ctx)
     assert ctx.mutation_log == []
 
 
 def test_save_load_roundtrip(tmp_path: Path) -> None:
-    np.random.seed(3)
-    frame = RandomFrame(3, 8, is_unit=True)
-    x = np.random.randn(3, 1)
+    rng = _rng(3)
+    frame = ff.RandomFrame(3, 8, rng=rng)
+    x = rng.standard_normal((3, 1))
     x = x / np.linalg.norm(x)
-    out = simple.standard_frame(frame, x, num_iters=2)
+    out = ff.frame_algorithm(frame, x, num_iters=2)
     base = tmp_path / "run1"
     save_run(base, out)
     loaded = load_run(base)
     np.testing.assert_allclose(loaded["estimate"], out["estimate"])
     np.testing.assert_allclose(loaded["target"], out["target"])
-    assert "standard_frame" in loaded["trace"]
+    assert "frame_algorithm" in loaded["trace"]
     ml_out = out["mutation_log"]
     ml_ld = loaded.get("mutation_log", [])
     assert len(ml_ld) == len(ml_out)

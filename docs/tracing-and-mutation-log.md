@@ -6,7 +6,7 @@
 ```
 
 `frameflow` keeps **two complementary logs** on every
-{class}`~frameflow.reconstruction_pipeline.ReconstructionContext`. They serve
+{class}`~frameflow.pipeline.context.ReconstructionContext`. They serve
 different purposes and you can use either, both, or neither depending on
 what you're after.
 
@@ -48,7 +48,7 @@ flowchart LR
 `ctx.trace[step_name]`:
 
 ```python
-ctx.record("standard_frame",
+ctx.record("frame_algorithm",
            estimate_before=estimate_before.copy(),
            residual=residual.copy(),
            alpha=alpha,
@@ -58,7 +58,7 @@ ctx.record("standard_frame",
 Reading it back:
 
 ```python
-errors = [float(p["error"]) for p in ctx.trace["standard_frame"]]
+errors = [float(p["error"]) for p in ctx.trace["frame_algorithm"]]
 ```
 
 Custom steps **must** copy arrays they want to keep, because the rolling
@@ -79,18 +79,18 @@ ctx.record("my_step", state_now=ctx.estimate.copy())   # not just `ctx.estimate`
 
 * - Step
   - Keys (in trace rows)
-* - {class}`~frameflow.reconstruction_pipeline.PrecomputeRhsFromTargetStep`
+* - {class}`~frameflow.pipeline.steps.PrecomputeRhsStep`
   - `target`, `rhs`, `rhs_coefficients`, `raw_coefficients`,
     `activation_metadata`
-* - {class}`~frameflow.reconstruction_pipeline.StandardFrameUpdateStep`
+* - {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
   - `estimate_before`, `analysis_coefficients`, `Sy`, `residual`, `rhs`,
     `estimate`, `alpha`, `error`
-* - {class}`~frameflow.reconstruction_pipeline.AnalysisStep`
+* - {class}`~frameflow.pipeline.steps.AnalysisStep`
   - `input_vector`, `raw_coefficients`, `coefficients`,
     `transform_metadata`, `vector_field`
-* - {class}`~frameflow.reconstruction_pipeline.SynthesisStep`
+* - {class}`~frameflow.pipeline.steps.SynthesisStep`
   - `coefficients`, `synthesis`
-* - {class}`~frameflow.reconstruction_pipeline.VectorMapStep`
+* - {class}`~frameflow.pipeline.steps.VectorMapStep`
   - `vector_before`, `vector`, `transform_metadata`
 ```
 
@@ -122,7 +122,7 @@ rows. The cost per assign is two array copies.
 ### In-place mutations (`kind: "inplace"`)
 
 When `autotrace_inplace` is on (default), the tracked array is stored as a
-thin {class}`~frameflow.tracing_ndarray.TracingNDArray` — a `numpy.ndarray`
+thin {class}`~frameflow.tracing.TracingNDArray` — a `numpy.ndarray`
 subclass that hooks:
 
 - `__setitem__`: `ctx.estimate[0, 0] = 1.0`.
@@ -182,28 +182,55 @@ ctx = ReconstructionContext(
 
 * - Method
   - Returns
-* - {meth}`~frameflow.reconstruction_pipeline.ReconstructionContext.mutation_values`
+* - {meth}`~frameflow.pipeline.context.ReconstructionContext.mutation_values`
   - List of `value` ndarrays for one field, in chronological order.
-* - {meth}`~frameflow.reconstruction_pipeline.ReconstructionContext.mutation_events_table`
+* - {meth}`~frameflow.pipeline.context.ReconstructionContext.mutation_events_table`
   - Flat `list[dict]` suitable for {func}`pandas.DataFrame.from_records`.
-* - {meth}`~frameflow.reconstruction_pipeline.ReconstructionContext.mutation_events_dataframe`
+* - {meth}`~frameflow.pipeline.context.ReconstructionContext.mutation_events_dataframe`
   - The same as a `pandas.DataFrame` (lazy import of pandas).
-* - {meth}`~frameflow.reconstruction_pipeline.ReconstructionContext.clear_mutation_log`
+* - {meth}`~frameflow.pipeline.context.ReconstructionContext.pipeline_mutation_log`
+  - The slice of `mutation_log` produced by the most recent
+    {func}`frameflow.pipeline.run`; falls back to the full log if a runner
+    has not set `pipeline_mutation_log_start` yet.
+* - {meth}`~frameflow.pipeline.context.ReconstructionContext.clear_mutation_log`
   - Clears the audit; leaves `trace` alone.
 ```
+
+### Per-run scope: `pipeline_mutation_log_start`
+
+When you call {func}`frameflow.pipeline.run` against a context, it stamps
+`ctx.pipeline_mutation_log_start = len(ctx.mutation_log)` *before* any step
+fires. The accessor
+{meth}`~frameflow.pipeline.context.ReconstructionContext.pipeline_mutation_log`
+returns only the rows added since that index, so:
+
+```python
+ctx.estimate[0, 0] = 1.5      # logged BEFORE the run
+run(ctx, frame_algorithm_steps(3))
+
+ctx.mutation_log              # all rows, including the pre-run write
+ctx.pipeline_mutation_log()   # only the rows produced by the run
+```
+
+Re-running on the same context overwrites the start index, so each call to
+`run()` exposes its own scoped slice. This is the slice
+{func}`frameflow.reconstruct.frame_algorithm` and
+{func}`~frameflow.reconstruct.reconstruct` put into
+{class}`~frameflow.reconstruct.RunResult`’s ``mutation_log`` field.
 
 ## End-to-end example
 
 ```python
 import numpy as np
-from frameflow import RandomFrame, simple
-from frameflow.reconstruction_pipeline import ReconstructionContext
+import frameflow as ff
+from frameflow.pipeline import ReconstructionContext
 
-frame = RandomFrame(4, 10, is_unit=True)
-x = np.random.randn(4, 1) / np.linalg.norm(np.random.randn(4, 1))
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(4, 10, is_unit=True, rng=rng)
+x = ff.random_unit_vector(4, rng=rng)
 
 # Quick run via the facade returns a dict including the mutation log:
-out = simple.standard_frame(frame, x, num_iters=3)
+out = ff.frame_algorithm(frame, x, num_iters=3)
 out["mutation_log"][:3]
 # [{'field': 'estimate', 'kind': 'assign', 'prev': ..., 'value': ...},
 #  {'field': 'estimate', 'kind': 'inplace', ...},
@@ -219,10 +246,11 @@ ctx.estimate[0, 0] += 0.01
 assert ctx.mutation_log[-1]["kind"] == "inplace"
 ```
 
-`simple.standard_frame` runs the standard-frame algorithm and converts the
-tracked arrays in the returned dict back to plain ndarrays — the
-{class}`~frameflow.tracing_ndarray.TracingNDArray` wrapping is an internal
-implementation detail and never reaches user code through `simple.*` results.
+{func}`frameflow.reconstruct.frame_algorithm` runs the standard frame
+algorithm and converts the tracked arrays in the returned dict back to plain
+ndarrays — the {class}`~frameflow.tracing.TracingNDArray` wrapping is an
+internal implementation detail and never reaches user code through the
+facade.
 
 ## Persistence
 
@@ -252,7 +280,7 @@ are **not** captured:
   - If you need an audit, assign through a wrapper or record explicitly in a
     custom step.
 * - Methods like `.sort()`, `.fill()` on a tracked array
-  - These bypass the hooks {class}`~frameflow.tracing_ndarray.TracingNDArray`
+  - These bypass the hooks {class}`~frameflow.tracing.TracingNDArray`
     installs.
   - Prefer {func}`numpy.sort` etc. and assign the result back, or copy
     first, mutate, then assign.
@@ -316,8 +344,8 @@ The same idea works for any scalar derived from a tracked-field history.
 
 ## See also
 
-- {mod}`frameflow.tracing_ndarray` — the {class}`TracingNDArray` reference.
-- {mod}`frameflow.reconstruction_pipeline` — the
+- {mod}`frameflow.tracing` — the {class}`TracingNDArray` reference.
+- {mod}`frameflow.pipeline.context` — the
   {class}`ReconstructionContext` reference.
 - {doc}`pipeline-and-context` — what steps and trace payloads look like.
 - {doc}`saving-and-loading` — on-disk schema for both logs.

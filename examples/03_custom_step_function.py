@@ -1,12 +1,11 @@
-"""Define a custom pipeline step with simple.function_step (no new class required)."""
+"""Define a custom pipeline step via function_step (no new class required)."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from frameflow import RandomFrame, simple
-from frameflow.pipelines import standard_frame_steps
-from frameflow.reconstruction_pipeline import ReconstructionContext
+import frameflow as ff
+from frameflow.pipeline import ReconstructionContext, frame_algorithm_steps, function_step
 
 
 def dampen(ctx: ReconstructionContext) -> ReconstructionContext:
@@ -16,15 +15,14 @@ def dampen(ctx: ReconstructionContext) -> ReconstructionContext:
 
 
 def main() -> None:
-    np.random.seed(0)
+    rng = np.random.default_rng(0)
     dim, m = 6, 16
-    frame = RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True)
-    x = np.random.randn(dim, 1)
-    x = x / np.linalg.norm(x)
+    frame = ff.RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True, rng=rng)
+    x = ff.random_unit_vector(dim, rng=rng)
 
-    steps = standard_frame_steps(5)
-    steps.insert(1, simple.function_step("dampen", dampen))
-    out = simple.run(frame, x, steps)
+    steps = frame_algorithm_steps(5)
+    steps.insert(1, function_step("dampen", dampen))
+    out = ff.reconstruct(frame, x, steps)
     print("steps in trace:", sorted(out["trace"].keys()))
 
 

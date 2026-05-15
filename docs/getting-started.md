@@ -62,20 +62,19 @@ them:
 :emphasize-lines: 6, 8
 
 import numpy as np
-from frameflow import RandomFrame, simple
+import frameflow as ff
 
-np.random.seed(0)
+rng = np.random.default_rng(0)
 
-frame = RandomFrame(dimension=8, num_frame_vecs=24, is_unit=True)
+frame = ff.RandomFrame(dimension=8, num_frame_vecs=24, is_unit=True, rng=rng)
 
-x = np.random.randn(8, 1)
-x /= np.linalg.norm(x)
+x = ff.random_unit_vector(8, rng=rng)
 
-out = simple.standard_frame(frame, x, num_iters=20)
+out = ff.frame_algorithm(frame, x, num_iters=20)
 
 err = np.linalg.norm(x - out["estimate"])
 print(f"final error: {err:.3e}")
-print(f"trace rows : {len(out['trace']['standard_frame'])}")
+print(f"trace rows : {len(out['trace']['frame_algorithm'])}")
 print(f"keys in out: {sorted(out)}")
 ```
 
@@ -83,10 +82,11 @@ What just happened:
 
 - {class}`~frameflow.frame.RandomFrame` built a frame of 24 unit-norm Gaussian
   vectors in $\mathbb{R}^8$ — an overcomplete dictionary.
-- {func}`frameflow.simple.standard_frame` (the MATLAB-style façade) ran the
-  **standard frame algorithm**: precompute a fixed `rhs = S(T^* x)` once, then
-  20 updates of `y ← y + α (rhs - S T^* y)`.
-- `out` is a {class}`~frameflow.simple.SimpleRunResult` `TypedDict`:
+- {func}`frameflow.reconstruct.frame_algorithm` is the easy facade for the
+  **standard frame algorithm** (often called the **Landweber iteration**):
+  precompute a fixed `rhs = S(T^* x)` once, then 20 updates of
+  `y ← y + α (rhs - S T^* y)`.
+- `out` is a {class}`~frameflow.reconstruct.RunResult` `TypedDict`:
 
   | key | type | meaning |
   |-----|------|---------|
@@ -96,15 +96,34 @@ What just happened:
   | `extras` | `dict[str, Any]` | `rhs`, `rhs_coefficients`, … |
   | `mutation_log` | `list[dict]` | field-level audit; see {doc}`tracing-and-mutation-log` |
 
-## Looking at the trace
+## Looking behind the curtain
 
-Every iteration leaves a row in `out["trace"]["standard_frame"]`:
+`frame_algorithm` is a thin facade over the explicit pipeline:
 
 ```python
-errors = [row["error"] for row in out["trace"]["standard_frame"]]
+from frameflow import make_context
+from frameflow.pipeline import frame_algorithm_steps, run
+
+steps = frame_algorithm_steps(num_iters=20)
+ctx = make_context(frame, x)
+run(ctx, steps)
+
+# ctx.estimate, ctx.trace, ctx.extras, ctx.mutation_log all live here.
+```
+
+Anything you can do with `frame_algorithm` you can also do this way, with the
+added flexibility to splice extra steps in, re-run on a single context, swap
+the algorithm step out, or inspect `ctx` mid-run.
+
+## Looking at the trace
+
+Every iteration leaves a row in `out["trace"]["frame_algorithm"]`:
+
+```python
+errors = [row["error"] for row in out["trace"]["frame_algorithm"]]
 # [0.99, 0.41, 0.18, 0.08, …]
 
-last = out["trace"]["standard_frame"][-1]
+last = out["trace"]["frame_algorithm"][-1]
 last["estimate_before"]       # iterate at the start of this step
 last["analysis_coefficients"] # T* y for the current y
 last["residual"]              # rhs - S T* y
@@ -118,13 +137,33 @@ every built-in step.
 
 ## Plot it
 
+The easiest path is the high-level wrappers on the `frameflow` facade. Each
+wrapper composes a `viz.FigureSpec` and renders it; the returned object is
+the live backend handle so you can keep customising before saving:
+
+```python
+import frameflow as ff
+
+fig = ff.plot_recovery_stems(
+    out, "recovery.gif",
+    stem_quantity="signal",         # or "analysis_coefficients"
+    show_rhs_stems=True,
+    animation_seconds=4.0,
+)
+ff.plot_error_trace(out, "error.png", log_y=True)
+ff.plot_coefficients(out, "coeffs.png", snapshot_index=-1)
+```
+
+For full control — multiple panels, custom glyphs, alternative backends — drop
+down to the explicit `viz` pipeline:
+
 ```python
 from frameflow import viz
 
 spec = viz.build_recovery_stem_figure_spec(
     out,
     viz.RecoveryStemFigureConfig(
-        stem_quantity="signal",     # or "analysis_coefficients"
+        stem_quantity="signal",
         show_rhs_stems=True,
         show_error_panel=True,
         title="Recovery (stem)",
@@ -136,12 +175,6 @@ spec = viz.build_recovery_stem_figure_spec(
     ),
 )
 viz.MatplotlibBackend().render(spec).save("recovery.gif")
-```
-
-That is the entire path from "reconstruction result" to "animated GIF". The
-same `spec` can also render with Bokeh:
-
-```python
 viz.BokehBackend().render(spec).save("recovery.html")
 ```
 
@@ -165,8 +198,8 @@ boilerplate:
   - `A @ x`
   - `*` is elementwise in numpy
 * - `A'`
-  - `A.T`
-  - transpose (use `.conj().T` for complex)
+  - `A.conj().T`
+  - conjugate transpose (use `.T` for real-only transpose)
 * - `norm(x)`
   - `np.linalg.norm(x)`
   - the {mod}`numpy.linalg` module is your friend
@@ -174,43 +207,38 @@ boilerplate:
   - `(a > 0) & (b > 0)`
   - parentheses required around comparisons before `&`
 * - `randn(n, 1)`
-  - `np.random.randn(n, 1)`
-  - seed with `np.random.seed(k)`
+  - `rng.standard_normal((n, 1))`
+  - construct an `rng = np.random.default_rng(seed)` for reproducibility
 ```
 
 `frameflow` accepts both `(n,)` and `(n, 1)` shapes for inputs — internally
-they're reshaped via
-{func}`~frameflow.reconstruction_pipeline.as_column` — but trace payloads and
-the returned `estimate` always come back as column vectors.
+they're reshaped via {func}`frameflow.linalg.as_column` — but trace payloads
+and the returned `estimate` always come back as column vectors.
 
 ## Splice your own step
 
 The simplest way is to start from
-{func}`frameflow.pipelines.standard_frame_steps`, splice in a step that does
-something interesting, and pass the list to {func}`frameflow.simple.run`:
+{func}`frameflow.pipeline.frame_algorithm_steps`, splice in a step that does
+something interesting, and pass the list to
+{func}`frameflow.reconstruct.reconstruct`:
 
 ```python
-from frameflow import simple
-from frameflow.pipelines import standard_frame_steps
+import frameflow as ff
+from frameflow.pipeline import frame_algorithm_steps, function_step
 
-steps = standard_frame_steps(num_iters=20)
-# steps = [PrecomputeRhsFromTargetStep, RepeatedStep(StandardFrameUpdateStep, 20)]
-
-# Inject a custom step that runs once before the iterations:
 def warm_start(ctx):
     ctx.estimate = ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
     ctx.record("warm_start", estimate=ctx.estimate.copy())
     return ctx
-warm_start.name = "warm_start"
 
-steps.insert(1, warm_start)
-out = simple.run(frame, x, steps)
+steps = frame_algorithm_steps(num_iters=20)
+steps.insert(1, function_step("warm_start", warm_start))
+out = ff.reconstruct(frame, x, steps)
 ```
 
 Any callable with a `name` attribute and a `(ctx) -> ctx` signature is a
-{class}`~frameflow.reconstruction_pipeline.Step`. The
-{doc}`pipeline-and-context` chapter has more, including dataclass-based steps
-with parameters.
+{class}`~frameflow.pipeline.protocols.Step`. The {doc}`pipeline-and-context`
+chapter has more, including dataclass-based steps with parameters.
 
 ## Save and reload
 
@@ -272,20 +300,20 @@ Install the viz extra: `pip install "frameflow[viz]"` (or
 ::::{dropdown} `ValueError: extras['rhs'] missing`
 :icon: alert
 
-A {class}`~frameflow.reconstruction_pipeline.StandardFrameUpdateStep` ran
-before
-{class}`~frameflow.reconstruction_pipeline.PrecomputeRhsFromTargetStep`
-populated `ctx.extras["rhs"]`. Use {func}`frameflow.pipelines.standard_frame_steps`
-or order your steps so the precompute runs first.
+A {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep` ran before
+{class}`~frameflow.pipeline.steps.PrecomputeRhsStep` populated
+`ctx.extras["rhs"]`. Use
+{func}`frameflow.pipeline.frame_algorithm_steps` or order your steps so the
+precompute runs first.
 ::::
 
 ::::{dropdown} `AttributeError: 'numpy.ndarray' object has no attribute 'mutation_log'`
 :icon: alert
 
-You're treating the **result dict** as a context. The {mod}`frameflow.simple`
-result is a `TypedDict` with `estimate`, `mutation_log`, etc. as top-level
-keys; the underlying
-{class}`~frameflow.reconstruction_pipeline.ReconstructionContext` only lives
+You're treating the **result dict** as a context. The
+{class}`~frameflow.reconstruct.RunResult` is a `TypedDict` with `estimate`,
+`mutation_log`, etc. as top-level keys; the underlying
+{class}`~frameflow.pipeline.context.ReconstructionContext` only lives
 inside the run.
 ::::
 

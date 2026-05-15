@@ -1,7 +1,7 @@
 """
 Recovery stem-animation application.
 
-Bridges a :func:`frameflow.simple.run` result to a backend-agnostic
+Bridges a :func:`frameflow.reconstruct` result to a backend-agnostic
 :class:`~frameflow.viz.spec.FigureSpec` showing a stem plot of a reference
 vector (target / raw coefficients) and a moving estimate stem per iteration,
 optionally with an extra static ``rhs`` stem and a growing reconstruction-error
@@ -46,7 +46,7 @@ StemQuantity = Literal["signal", "analysis_coefficients"]
 def recovery_estimate_timeseries(
     trace: Mapping[str, list[dict[str, Any]]],
     *,
-    step_name: str = "standard_frame",
+    step_name: str = "frame_algorithm",
     estimate_key: str = "estimate",
     estimate_before_key: str = "estimate_before",
 ) -> npt.NDArray[np.float64]:
@@ -69,7 +69,7 @@ def recovery_error_timeseries(
     target: npt.NDArray[np.floating[Any]],
     y_steps: npt.NDArray[np.floating[Any]],
     *,
-    step_name: str = "standard_frame",
+    step_name: str = "frame_algorithm",
     error_key: str = "error",
 ) -> npt.NDArray[np.float64]:
     """
@@ -111,7 +111,7 @@ def recovery_error_timeseries(
 def recovery_analysis_coefficient_timeseries(
     trace: Mapping[str, list[dict[str, Any]]],
     *,
-    step_name: str = "standard_frame",
+    step_name: str = "frame_algorithm",
     precompute_step_name: str = "precompute_rhs",
     rhs_coeff_key: str = "rhs_coefficients",
     raw_coeff_key: str = "raw_coefficients",
@@ -162,7 +162,7 @@ def activation_rhs_vector(
     result: Mapping[str, Any],
     trace: Mapping[str, list[dict[str, Any]]],
     *,
-    step_name: str = "standard_frame",
+    step_name: str = "frame_algorithm",
     target_length: int | None = None,
 ) -> npt.NDArray[np.float64] | None:
     """
@@ -238,7 +238,7 @@ class RecoveryStemFigureConfig:
     """All the recovery-specific knobs for :func:`build_recovery_stem_figure_spec`."""
 
     stem_quantity: StemQuantity = "signal"
-    step_name: str = "standard_frame"
+    step_name: str = "frame_algorithm"
     precompute_step_name: str = "precompute_rhs"
     target: npt.NDArray[np.floating[Any]] | None = None
     show_rhs_stems: bool = False
@@ -260,7 +260,7 @@ def build_recovery_stem_figure_spec(
     animation: AnimationTiming | None = None,
 ) -> FigureSpec:
     """
-    Assemble a stem-figure spec from a :func:`frameflow.simple.run`-style result.
+    Assemble a stem-figure spec from a :func:`frameflow.reconstruct`-style result.
 
     With ``stem_quantity="signal"`` the stems live in signal space: a fixed
     target reference, an optional ``rhs`` stem, and one moving estimate stem

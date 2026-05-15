@@ -7,7 +7,7 @@ where = ["src"]
 
 [project]
 name = "frameflow"
-version = "0.1.0"
+version = "0.2.0"
 description = "Composable frame reconstruction pipelines."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -82,7 +82,7 @@ module = ["matplotlib.*", "pandas.*", "bokeh.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "frameflow.tracing_ndarray"
+module = "frameflow.tracing"
 disable_error_code = ["misc", "override", "type-arg"]
 
 # Bokeh ships strict-but-incomplete type stubs (e.g. ``Range.start`` is missing,

@@ -7,16 +7,16 @@
 
 `frameflow` lets you model **nonlinear measurements** without changing the
 reconstruction code: any callable matching the
-{data}`~frameflow.reconstruction_pipeline.CoefficientTransform` signature is a
+{data}`~frameflow.pipeline.protocols.CoefficientTransform` signature is a
 valid **activation**, and the built-in
-{class}`~frameflow.reconstruction_pipeline.PrecomputeRhsFromTargetStep` and
-:func:`frameflow.simple.standard_frame` both accept one.
+{class}`~frameflow.pipeline.steps.PrecomputeRhsStep` and
+:func:`frameflow.ff.frame_algorithm` both accept one.
 
 ## The contract
 
 ```{eval-rst}
 .. data:: CoefficientTransform
-   :canonical: frameflow.reconstruction_pipeline.CoefficientTransform
+   :canonical: frameflow.pipeline.protocols.CoefficientTransform
 
    ``Callable[[NDArray], tuple[NDArray, dict[str, Any]]]``
 
@@ -28,19 +28,19 @@ valid **activation**, and the built-in
 
 The signature is **single-argument** so steps can store it as a plain
 attribute and call it. For the multi-argument helpers in
-{mod}`frameflow.activation_functions`, bind the extra parameters with
+{mod}`frameflow.activations`, bind the extra parameters with
 {func}`functools.partial`:
 
 ```python
 from functools import partial
-from frameflow.activation_functions import saturation
+from frameflow.activations import saturation
 
 activation = partial(saturation, 0.85)   # saturation_value = 0.85
 ```
 
 ## Built-in catalogue
 
-All live in {mod}`frameflow.activation_functions`. Each takes the coefficient
+All live in {mod}`frameflow.activations`. Each takes the coefficient
 vector last so `partial(...)` binds the parameters cleanly.
 
 ### `saturation(saturation_value, vector)`
@@ -55,7 +55,7 @@ Models a sensor that maxes out at a known magnitude (e.g. an
 analog-to-digital converter, a saturating analog amplifier).
 
 ```python
-from frameflow.activation_functions import saturation
+from frameflow.activations import saturation
 new, meta = saturation(0.5, np.array([[-1.0], [0.2], [0.7]]))
 # new       = [[-0.5], [0.2], [0.5]]
 # meta      = {'saturated_indices': array([[ True], [False], [ True]])}
@@ -73,7 +73,7 @@ $$
 scalar.
 
 ```python
-from frameflow.activation_functions import relu
+from frameflow.activations import relu
 new, meta = relu(np.zeros((3, 1)), np.array([[-1.0], [0.2], [0.7]]))
 # new       = [[0.0], [0.2], [0.7]]
 # meta      = {'unbiased_indices': array of bool}
@@ -84,7 +84,7 @@ new, meta = relu(np.zeros((3, 1)), np.array([[-1.0], [0.2], [0.7]]))
 Hard threshold: drop anything below `threshold`.
 
 ```python
-from frameflow.activation_functions import gate
+from frameflow.activations import gate
 new, meta = gate(0.3, np.array([[-1.0], [0.2], [0.7]]))
 # new       = [[-1.0], [0.0], [0.7]]
 # meta      = {'gated_indices': array of bool}
@@ -97,7 +97,7 @@ clamping them to `lower`. Models an analog band-removal filter that simply
 flattens anything inside the band.
 
 ```python
-from frameflow.activation_functions import band_removal_clip
+from frameflow.activations import band_removal_clip
 new, meta = band_removal_clip(0.2, 0.5, np.array([[-1.0], [0.3], [0.7]]))
 # new       = [[-1.0], [0.2], [0.7]]
 # meta      = {'in_band_indices': array([[False], [ True], [False]])}
@@ -134,12 +134,12 @@ Three places accept `activation`:
 
 * - Surface
   - How it's passed
-* - {func}`frameflow.simple.standard_frame`
-  - ``simple.standard_frame(frame, x, num_iters=N, activation=…)``
-* - {func}`frameflow.pipelines.standard_frame_steps`
-  - ``standard_frame_steps(N, activation=…)``
-* - {class}`~frameflow.reconstruction_pipeline.PrecomputeRhsFromTargetStep`
-  - ``PrecomputeRhsFromTargetStep("…", activation=…)``
+* - {func}`frameflow.ff.frame_algorithm`
+  - ``ff.frame_algorithm(frame, x, num_iters=N, activation=…)``
+* - {func}`frameflow.pipeline.frame_algorithm_steps`
+  - ``frame_algorithm_steps(N, activation=…)``
+* - {class}`~frameflow.pipeline.steps.PrecomputeRhsStep`
+  - ``PrecomputeRhsStep("…", activation=…)``
 ```
 
 End-to-end with saturation:
@@ -148,14 +148,14 @@ End-to-end with saturation:
 import numpy as np
 from functools import partial
 from frameflow import RandomFrame, simple
-from frameflow.activation_functions import saturation
+from frameflow.activations import saturation
 
 np.random.seed(0)
 frame = RandomFrame(8, 32, is_unit=True)
 x = np.random.randn(8, 1)
 x /= np.linalg.norm(x)
 
-out = simple.standard_frame(
+out = ff.frame_algorithm(
     frame,
     x,
     num_iters=30,
@@ -181,8 +181,8 @@ recoverable later (for plotting, diagnostics, or replay).
 
 ## How activations interact with the iteration
 
-`PrecomputeRhsFromTargetStep` applies the activation **once**, to the target's
-analysis coefficients. The {class}`~frameflow.reconstruction_pipeline.StandardFrameUpdateStep`
+`PrecomputeRhsStep` applies the activation **once**, to the target's
+analysis coefficients. The {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
 that follows is **linear in `estimate`** — it never re-evaluates the
 nonlinearity. Concretely the loop is:
 
@@ -196,12 +196,12 @@ projection-onto-convex-sets scheme), write a custom step rather than smuggling
 it into the activation:
 
 ```python
-from frameflow.reconstruction_pipeline import AnalysisStep, SynthesisStep
+from frameflow.pipeline import AnalysisStep, SynthesisStep
 from functools import partial
-from frameflow.activation_functions import saturation
+from frameflow.activations import saturation
 
 steps = [
-    PrecomputeRhsFromTargetStep("precompute_rhs", activation=partial(saturation, 0.85)),
+    PrecomputeRhsStep("precompute_rhs", activation=partial(saturation, 0.85)),
     RepeatedStep(
         Sequential("pocs", (
             AnalysisStep("analysis", coefficient_transform=partial(saturation, 0.85)),
@@ -213,7 +213,7 @@ steps = [
 ]
 ```
 
-({class}`~frameflow.reconstruction_pipeline.AnalysisStep` accepts a
+({class}`~frameflow.pipeline.steps.AnalysisStep` accepts a
 `coefficient_transform` of the same shape as activations.)
 
 ## Writing your own activation
@@ -235,11 +235,11 @@ def soft_threshold(lam, vector):
     }
 ```
 
-You can pass it to `simple.standard_frame` directly:
+You can pass it to `ff.frame_algorithm` directly:
 
 ```python
 from functools import partial
-out = simple.standard_frame(frame, x, num_iters=40, activation=partial(soft_threshold, 0.05))
+out = ff.frame_algorithm(frame, x, num_iters=40, activation=partial(soft_threshold, 0.05))
 ```
 
 ### Conventions worth following
@@ -273,7 +273,7 @@ viz.MatplotlibBackend().render(spec).save("clipped.gif")
 
 In `analysis_coefficients` mode, snapshot 0 is the post-activation
 coefficients (`rhs_coefficients`), and subsequent snapshots are
-`trace["standard_frame"][k]["analysis_coefficients"]`. Saturated indices in
+`trace["frame_algorithm"][k]["analysis_coefficients"]`. Saturated indices in
 the original measurement stay visible as flat values at the clip level.
 
 ## See also
@@ -281,4 +281,4 @@ the original measurement stay visible as flat values at the clip level.
 - {doc}`frames` — analysis / synthesis operators and the standard-frame
   iteration.
 - {doc}`pipeline-and-context` — `Step`, `Sequential`, custom callables.
-- {mod}`frameflow.activation_functions` — module reference.
+- {mod}`frameflow.activations` — module reference.

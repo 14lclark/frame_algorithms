@@ -1,70 +1,104 @@
-"""Frame reconstruction library: composable pipelines and optional simple helpers."""
+"""Frame reconstruction library: frames, pipelines, viz, and an easy facade."""
 
 from __future__ import annotations
 
-from . import io, pipeline, pipelines, simple, viz
-from .frame import Frame, ParsevalFrame, RandomFrame
-from .io import load_run, save_run
-from .pipelines import standard_frame_steps
-from .reconstruction_pipeline import (
+import logging as _logging
+
+from frameflow import activations, frame, io, linalg, pipeline, tracing, viz
+from frameflow.frame import (
+    Frame,
+    ParsevalFrame,
+    RandomFrame,
+    canonical_dual,
+    coherence,
+    frame_bounds,
+    frame_operator,
+    gram_matrix,
+    random_unit_vector,
+    rank,
+    rank_of_subset,
+    spark,
+    welch_bound,
+)
+from frameflow.io import load_run, save_run
+from frameflow.pipeline import (
     AnalysisStep,
     CoefficientTransform,
+    FrameAlgorithmStep,
+    FunctionStep,
     MutationLogEntry,
-    PrecomputeRhsFromTargetStep,
+    PrecomputeRhsStep,
     ReconstructionContext,
     RepeatedStep,
     Sequential,
-    StandardFrameUpdateStep,
     Step,
     SynthesisStep,
     VectorMapStep,
     VectorTransform,
-    run_pipeline,
-    standard_frame_pipeline,
-)
-from .simple import (
-    FunctionStep,
-    SimpleRunResult,
+    frame_algorithm_steps,
     function_step,
+    run,
+)
+from frameflow.reconstruct import (
+    RunResult,
+    frame_algorithm,
     get_errors,
     make_context,
-    run,
-    standard_frame,
+    plot_coefficients,
+    plot_error_trace,
+    plot_recovery_stems,
+    reconstruct,
     trace_to_dataframe,
 )
+
+_logging.getLogger("frameflow").addHandler(_logging.NullHandler())
 
 __all__ = [
     "AnalysisStep",
     "CoefficientTransform",
     "Frame",
+    "FrameAlgorithmStep",
     "FunctionStep",
     "MutationLogEntry",
     "ParsevalFrame",
-    "PrecomputeRhsFromTargetStep",
+    "PrecomputeRhsStep",
     "RandomFrame",
     "ReconstructionContext",
     "RepeatedStep",
+    "RunResult",
     "Sequential",
-    "SimpleRunResult",
-    "StandardFrameUpdateStep",
     "Step",
     "SynthesisStep",
     "VectorMapStep",
     "VectorTransform",
+    "activations",
+    "canonical_dual",
+    "coherence",
+    "frame",
+    "frame_algorithm",
+    "frame_algorithm_steps",
+    "frame_bounds",
+    "frame_operator",
     "function_step",
     "get_errors",
+    "gram_matrix",
     "io",
+    "linalg",
     "load_run",
     "make_context",
     "pipeline",
-    "pipelines",
+    "plot_coefficients",
+    "plot_error_trace",
+    "plot_recovery_stems",
+    "rank",
+    "rank_of_subset",
+    "random_unit_vector",
+    "reconstruct",
     "run",
-    "run_pipeline",
-    "standard_frame",
     "save_run",
-    "simple",
-    "standard_frame_pipeline",
-    "standard_frame_steps",
+    "spark",
+    "tracing",
     "trace_to_dataframe",
     "viz",
+    "welch_bound",
 ]

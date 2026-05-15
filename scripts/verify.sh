@@ -39,12 +39,14 @@ if [[ -n "$RESOLVED" && -f "${RESOLVED}/bin/activate" ]]; then
   MYPYPATH="${ROOT}/src" mypy -p frameflow
   MYPYPATH="${ROOT}/src" mypy tests/
   pytest tests
+  pytest --doctest-modules src/frameflow/frame/metrics.py src/frameflow/frame/derived.py
 elif command -v uv >/dev/null 2>&1; then
   uv run ruff check src tests examples
   uv run ruff format --check src tests examples
   MYPYPATH="${ROOT}/src" uv run mypy -p frameflow
   MYPYPATH="${ROOT}/src" uv run mypy tests/
   uv run pytest tests
+  uv run pytest --doctest-modules src/frameflow/frame/metrics.py src/frameflow/frame/derived.py
 else
   echo "No venv at ${ROOT}/.venv or ${ROOT}/venv (set VENV_PATH=...) and 'uv' not found." >&2
   echo "Create a venv and install dev tools, then re-run:" >&2
@@ -55,4 +57,5 @@ else
   MYPYPATH="${ROOT}/src" python3 -m mypy -p frameflow
   MYPYPATH="${ROOT}/src" python3 -m mypy tests/
   python3 -m pytest tests
+  python3 -m pytest --doctest-modules src/frameflow/frame/metrics.py src/frameflow/frame/derived.py
 fi

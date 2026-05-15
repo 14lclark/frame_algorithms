@@ -23,7 +23,7 @@ notebook server in a browser.
 ## 2. Matplotlib — scripts in the container
 
 - **File output (always works):** keep using **`Agg`** (see
-  **`examples/05_saturated_measurements_standard_frame.py`**, which auto-selects
+  **`examples/05_saturated_measurements.py`**, which auto-selects
   **`Agg`** on Linux when **`DISPLAY`** / **`WAYLAND_DISPLAY`** are unset) and
   **`savefig`** under **`examples/outputs/`**.
 - **Pseudo-display:** the image includes **`xvfb`**. You can run

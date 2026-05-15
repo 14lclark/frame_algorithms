@@ -1,7 +1,7 @@
 """
 Generic helpers for pulling arrays out of a :class:`frameflow` pipeline trace.
 
-A *trace* is the shape produced by :func:`frameflow.simple.run` and friends:
+A *trace* is the shape produced by :func:`frameflow.reconstruct` and friends:
 ``Mapping[str, list[dict[str, Any]]]`` where the outer key is a step name and
 each row is a payload from one invocation of that step.
 

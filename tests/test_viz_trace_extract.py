@@ -12,7 +12,7 @@ from frameflow.viz import trace_extract as te
 
 def _two_step_trace() -> dict[str, list[dict[str, Any]]]:
     return {
-        "standard_frame": [
+        "frame_algorithm": [
             {
                 "estimate_before": np.array([0.0, 0.0]),
                 "estimate": np.array([1.0, 0.0]),
@@ -29,7 +29,7 @@ def _two_step_trace() -> dict[str, list[dict[str, Any]]]:
 
 def test_stack_field_from_trace_without_prepend() -> None:
     trace = _two_step_trace()
-    y = te.stack_field_from_trace(trace, step_name="standard_frame", key="estimate")
+    y = te.stack_field_from_trace(trace, step_name="frame_algorithm", key="estimate")
     assert y.shape == (2, 2)
     np.testing.assert_allclose(y[0], [1.0, 0.0])
     np.testing.assert_allclose(y[1], [1.0, 2.0])
@@ -39,7 +39,7 @@ def test_stack_field_from_trace_with_prepend() -> None:
     trace = _two_step_trace()
     y = te.stack_field_from_trace(
         trace,
-        step_name="standard_frame",
+        step_name="frame_algorithm",
         key="estimate",
         prepend_first_row_key="estimate_before",
     )
@@ -51,31 +51,31 @@ def test_stack_field_from_trace_with_prepend() -> None:
 
 def test_stack_field_from_trace_missing_step_raises() -> None:
     with pytest.raises(ValueError, match="missing or empty"):
-        te.stack_field_from_trace({}, step_name="standard_frame", key="estimate")
+        te.stack_field_from_trace({}, step_name="frame_algorithm", key="estimate")
 
 
 def test_stack_field_from_trace_missing_key_raises() -> None:
-    trace: dict[str, list[dict[str, Any]]] = {"standard_frame": [{"foo": np.array([1.0])}]}
+    trace: dict[str, list[dict[str, Any]]] = {"frame_algorithm": [{"foo": np.array([1.0])}]}
     with pytest.raises(KeyError, match="estimate"):
-        te.stack_field_from_trace(trace, step_name="standard_frame", key="estimate")
+        te.stack_field_from_trace(trace, step_name="frame_algorithm", key="estimate")
 
 
 def test_field_from_first_row_present() -> None:
     trace = _two_step_trace()
-    v = te.field_from_first_row(trace, step_name="standard_frame", key="estimate")
+    v = te.field_from_first_row(trace, step_name="frame_algorithm", key="estimate")
     assert v is not None
     np.testing.assert_allclose(v, [1.0, 0.0])
 
 
 def test_field_from_first_row_absent() -> None:
-    assert te.field_from_first_row({}, step_name="standard_frame", key="estimate") is None
+    assert te.field_from_first_row({}, step_name="frame_algorithm", key="estimate") is None
 
 
 def test_field_per_step_with_fallback_offset_zero() -> None:
     trace = _two_step_trace()
     out = te.field_per_step_with_fallback(
         trace,
-        step_name="standard_frame",
+        step_name="frame_algorithm",
         key="error",
         fallback_for_index=lambda j: 99.0,
         num_values=2,
@@ -88,7 +88,7 @@ def test_field_per_step_with_fallback_offset_one() -> None:
     trace = _two_step_trace()
     out = te.field_per_step_with_fallback(
         trace,
-        step_name="standard_frame",
+        step_name="frame_algorithm",
         key="error",
         fallback_for_index=lambda j: 1.25 if j == 0 else 0.0,
         num_values=3,

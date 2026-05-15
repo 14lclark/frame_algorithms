@@ -11,8 +11,10 @@ from typing import Any, NotRequired, TypedDict, cast
 import numpy as np
 import numpy.typing as npt
 
-from frameflow.reconstruction_pipeline import ReconstructionContext
-from frameflow.simple import SimpleRunResult
+from frameflow.pipeline.context import ReconstructionContext
+from frameflow.reconstruct import RunResult
+
+__all__ = ["LoadedRun", "load_run", "save_run"]
 
 type _JSONValue = Any
 
@@ -49,13 +51,13 @@ def _decode(obj: _JSONValue) -> _JSONValue:
 
 def save_run(
     base_path: str | Path,
-    result: SimpleRunResult | ReconstructionContext,
+    result: RunResult | ReconstructionContext,
 ) -> tuple[Path, Path]:
     """
     Write ``{base}.npz`` (arrays) and ``{base}.trace.json`` (``trace``, ``mutation_log``, metadata).
 
-    ``result`` may be a :class:`frameflow.simple.SimpleRunResult` dict or a
-    :class:`frameflow.reconstruction_pipeline.ReconstructionContext`` (same fields used).
+    ``result`` may be a :class:`frameflow.reconstruct.RunResult` dict or a
+    :class:`frameflow.pipeline.ReconstructionContext` (same fields used).
     """
     base = Path(base_path)
     if base.suffix:
@@ -76,7 +78,7 @@ def save_run(
         extras = dict(result.extras)
         mutation_log = list(result.mutation_log)
     else:
-        raise TypeError("result must be a SimpleRunResult dict or ReconstructionContext")
+        raise TypeError("result must be a RunResult dict or ReconstructionContext")
 
     npz_kw: dict[str, npt.NDArray[Any]] = {
         "estimate": estimate,

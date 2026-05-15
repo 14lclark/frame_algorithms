@@ -9,17 +9,18 @@ import pytest
 
 pytest.importorskip("bokeh")
 
-from frameflow import RandomFrame, simple, viz  # noqa: E402
-from frameflow.pipelines import standard_frame_steps  # noqa: E402
-from frameflow.simple import SimpleRunResult  # noqa: E402
+import frameflow as ff  # noqa: E402
+from frameflow import viz  # noqa: E402
+from frameflow.pipeline import frame_algorithm_steps  # noqa: E402
+from frameflow.reconstruct import RunResult  # noqa: E402
 
 
-def _small_result() -> SimpleRunResult:
-    np.random.seed(1)
-    frame = RandomFrame(4, 12, is_unit=True)
-    x = np.random.randn(4, 1)
+def _small_result() -> RunResult:
+    rng = np.random.default_rng(1)
+    frame = ff.RandomFrame(4, 12, is_unit=True, rng=rng)
+    x = rng.standard_normal((4, 1))
     x = x / np.linalg.norm(x)
-    return simple.run(frame, x, standard_frame_steps(5, alpha=None))
+    return ff.reconstruct(frame, x, frame_algorithm_steps(5, alpha=None))
 
 
 def test_render_bokeh_saves_html_with_error_panel(tmp_path: Path) -> None:
