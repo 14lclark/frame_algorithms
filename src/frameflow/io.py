@@ -67,23 +67,23 @@ def save_run(
 
     if isinstance(result, dict):
         estimate = np.asarray(result["estimate"])
-        target = np.asarray(result["target"])
+        target_obj = result["target"]
+        target = None if target_obj is None else np.asarray(target_obj)
         trace = result["trace"]
         extras = dict(result["extras"])
         mutation_log = list(result.get("mutation_log", []))
     elif isinstance(result, ReconstructionContext):
         estimate = np.asarray(result.estimate)
-        target = np.asarray(result.target)
+        target = None if result.target is None else np.asarray(result.target)
         trace = result.trace
         extras = dict(result.extras)
         mutation_log = list(result.mutation_log)
     else:
         raise TypeError("result must be a RunResult dict or ReconstructionContext")
 
-    npz_kw: dict[str, npt.NDArray[Any]] = {
-        "estimate": estimate,
-        "target": target,
-    }
+    npz_kw: dict[str, npt.NDArray[Any]] = {"estimate": estimate}
+    if target is not None:
+        npz_kw["target"] = target
     for key in ("rhs", "rhs_coefficients", "last_synthesis"):
         val = extras.get(key)
         if isinstance(val, np.ndarray):
@@ -107,14 +107,18 @@ def save_run(
 
 class LoadedRun(TypedDict):
     estimate: npt.NDArray[np.floating[Any]]
-    target: npt.NDArray[np.floating[Any]]
+    target: npt.NDArray[np.floating[Any]] | None
     trace: dict[str, list[dict[str, Any]]]
     extras: dict[str, Any]
     mutation_log: NotRequired[list[dict[str, Any]]]
 
 
 def load_run(base_path: str | Path) -> LoadedRun:
-    """Inverse of :func:`save_run` (reads ``.npz`` + ``.trace.json``)."""
+    """Inverse of :func:`save_run` (reads ``.npz`` + ``.trace.json``).
+
+    The returned ``target`` is ``None`` for runs saved from the
+    real-world / measurement path (no ground-truth signal known).
+    """
     base = Path(base_path)
     stem = base.with_suffix("") if base.suffix in (".npz", ".json") else base
     npz_path = stem.with_suffix(".npz")
@@ -122,7 +126,11 @@ def load_run(base_path: str | Path) -> LoadedRun:
 
     data = np.load(npz_path, allow_pickle=False)
     estimate = np.asarray(data["estimate"], dtype=np.float64)
-    target = np.asarray(data["target"], dtype=np.float64)
+    target: npt.NDArray[np.floating[Any]] | None
+    if "target" in data.files:
+        target = np.asarray(data["target"], dtype=np.float64)
+    else:
+        target = None
     extras: dict[str, Any] = {}
     for key in data.files:
         if key not in ("estimate", "target"):

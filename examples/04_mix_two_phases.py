@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 import frameflow as ff
-from frameflow.pipeline import frame_algorithm_steps
+from frameflow.pipeline import VectorEntrypointStep, frame_algorithm_steps
 
 
 def main() -> None:
@@ -14,8 +14,9 @@ def main() -> None:
     frame = ff.RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True, rng=rng)
     x = ff.random_unit_vector(dim, rng=rng)
 
-    warm = ff.reconstruct(frame, x, frame_algorithm_steps(3))
-    cont = ff.reconstruct(frame, x, frame_algorithm_steps(6), y0=warm["estimate"])
+    entry = VectorEntrypointStep("entrypoint", vector=x)
+    warm = ff.reconstruct(frame, frame_algorithm_steps(entry, 3))
+    cont = ff.reconstruct(frame, frame_algorithm_steps(entry, 6), y0=warm["estimate"])
     print("error after warm:", float(np.linalg.norm(x - warm["estimate"])))
     print("error after continue:", float(np.linalg.norm(x - cont["estimate"])))
 

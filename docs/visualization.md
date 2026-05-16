@@ -174,16 +174,19 @@ recovery-specific knob; pass the defaults
     `"analysis_coefficients"` — stems in coefficient space (`raw_coefficients`,
     optionally `rhs_coefficients`, and `T* y` per iteration with snapshot 0
     being the activated coefficients).
-* - `step_name`, `precompute_step_name`
-  - Trace keys; defaults match
-    {func}`frameflow.pipeline.frame_algorithm_steps`.
+* - `step_name`, `entrypoint_step_name`
+  - Trace keys; defaults are ``"frame_algorithm"`` and ``"entrypoint"``,
+    matching {func}`frameflow.pipeline.frame_algorithm_steps`.
 * - `target`
-  - Override the signal-space reference (defaults to `result["target"]`).
+  - Override the signal-space reference (defaults to `result["target"]`,
+    which may be `None` in the real-world / measurement path).
 * - `show_rhs_stems`
   - Add a second static stem at `rhs` (signal) or `rhs_coefficients`
     (analysis).
 * - `show_error_panel`
-  - Add a growing-trace panel of `||x - y||` aligned with the stem timeline.
+  - Add a growing-trace panel of `||x - y||` aligned with the stem
+    timeline. When `result["target"]` is `None`, the panel switches
+    automatically to the algorithm-side `||rhs - S y||` (residual norm).
 * - `target_label`, `estimate_label`, `rhs_label`
   - Legend labels.
 * - `title`, `figsize`, `dpi`, `show_legend`

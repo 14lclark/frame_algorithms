@@ -9,8 +9,9 @@
 reconstruction code: any callable matching the
 {data}`~frameflow.pipeline.protocols.CoefficientTransform` signature is a
 valid **activation**, and the built-in
-{class}`~frameflow.pipeline.steps.PrecomputeRhsStep` and
-:func:`frameflow.ff.frame_algorithm` both accept one.
+{class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` /
+{class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep` and
+:func:`frameflow.ff.frame_algorithm` all accept one.
 
 ## The contract
 
@@ -136,10 +137,15 @@ Three places accept `activation`:
   - How it's passed
 * - {func}`frameflow.ff.frame_algorithm`
   - ``ff.frame_algorithm(frame, x, num_iters=N, activation=…)``
-* - {func}`frameflow.pipeline.frame_algorithm_steps`
-  - ``frame_algorithm_steps(N, activation=…)``
-* - {class}`~frameflow.pipeline.steps.PrecomputeRhsStep`
-  - ``PrecomputeRhsStep("…", activation=…)``
+* - {func}`frameflow.ff.frame_algorithm_on_vector` /
+    {func}`frameflow.ff.frame_algorithm_on_coefficients`
+  - same kwargs as above; pass `activation=…` to either named variant.
+* - {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep`
+  - ``VectorEntrypointStep("entrypoint", vector=x, activation=…)``
+* - {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`
+  - ``CoefficientEntrypointStep("entrypoint", coefficients=c, activation=…)``
+* - {class}`~frameflow.pipeline.entrypoints.VectorAndCoefficientEntrypointStep`
+  - ``VectorAndCoefficientEntrypointStep("entrypoint", vector=x, coefficients=c, activation=…)``
 ```
 
 End-to-end with saturation:
@@ -163,13 +169,13 @@ out = ff.frame_algorithm(
 )
 ```
 
-After the precompute step you'll find the **clipped** coefficients in
+After the entrypoint step you'll find the **clipped** coefficients in
 `out["extras"]["rhs_coefficients"]` and the resulting fixed RHS in
-`out["extras"]["rhs"]`. The trace row for the precompute step also stores
+`out["extras"]["rhs"]`. The trace row for the entrypoint step also stores
 the metadata:
 
 ```python
-pre = out["trace"]["precompute_rhs"][0]
+pre = out["trace"]["entrypoint"][0]
 pre["raw_coefficients"]      # T* x, before saturation
 pre["rhs_coefficients"]      # f(T* x), after saturation
 pre["activation_metadata"]   # {'saturated_indices': bool mask}
@@ -181,13 +187,17 @@ recoverable later (for plotting, diagnostics, or replay).
 
 ## How activations interact with the iteration
 
-`PrecomputeRhsStep` applies the activation **once**, to the target's
-analysis coefficients. The {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
-that follows is **linear in `estimate`** — it never re-evaluates the
+The entrypoint step applies the activation **once**, to the raw
+coefficients (either from analysing `vector` in
+{class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` or from
+the user-supplied `coefficients` in
+{class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`).
+The {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep` that
+follows is **linear in `estimate`** — it never re-evaluates the
 nonlinearity. Concretely the loop is:
 
 ```{math}
-\text{rhs} &= S\, f(T^* x) \quad\text{(once, in the precompute step)} \\
+\text{rhs} &= S\, f(T^* x) \quad\text{(once, in the entrypoint step)} \\
 y_{k+1} &= y_k + \alpha\,(\text{rhs} - S T^* y_k) \quad\text{(linear)}.
 ```
 
@@ -196,12 +206,15 @@ projection-onto-convex-sets scheme), write a custom step rather than smuggling
 it into the activation:
 
 ```python
-from frameflow.pipeline import AnalysisStep, SynthesisStep
 from functools import partial
 from frameflow.activations import saturation
+from frameflow.pipeline import (
+    AnalysisStep, SynthesisStep, VectorEntrypointStep,
+    RepeatedStep, Sequential,
+)
 
 steps = [
-    PrecomputeRhsStep("precompute_rhs", activation=partial(saturation, 0.85)),
+    VectorEntrypointStep("entrypoint", vector=x, activation=partial(saturation, 0.85)),
     RepeatedStep(
         Sequential("pocs", (
             AnalysisStep("analysis", coefficient_transform=partial(saturation, 0.85)),

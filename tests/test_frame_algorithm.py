@@ -11,8 +11,8 @@ from frameflow.io import load_run, save_run
 from frameflow.linalg import as_column
 from frameflow.pipeline import (
     FrameAlgorithmStep,
-    PrecomputeRhsStep,
     ReconstructionContext,
+    VectorEntrypointStep,
     frame_algorithm_steps,
     run,
 )
@@ -28,7 +28,7 @@ def test_frame_algorithm_trace_and_rhs() -> None:
     x = rng.standard_normal((5, 1))
     x = x / np.linalg.norm(x)
     out = ff.frame_algorithm(frame, x, num_iters=8)
-    assert "precompute_rhs" in out["trace"]
+    assert "entrypoint" in out["trace"]
     assert "frame_algorithm" in out["trace"]
     assert len(out["trace"]["frame_algorithm"]) == 8
     sf0 = out["trace"]["frame_algorithm"][0]
@@ -41,23 +41,25 @@ def test_frame_algorithm_trace_and_rhs() -> None:
         "estimate",
         "alpha",
         "error",
+        "residual_norm",
     ):
         assert key in sf0
-    assert "target" in out["trace"]["precompute_rhs"][0]
+    assert "target" in out["trace"]["entrypoint"][0]
     assert "rhs" in out["extras"]
     assert out["extras"]["rhs"].shape == (5, 1)
 
 
-def test_precompute_rhs_sets_extras() -> None:
+def test_vector_entrypoint_sets_extras() -> None:
     rng = _rng(1)
     frame = ff.RandomFrame(4, 9, rng=rng)
     target = as_column(rng.standard_normal((4, 1)))
     y0 = np.zeros_like(target)
-    ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    step = PrecomputeRhsStep("pre")
+    ctx = ReconstructionContext(frame=frame, target=None, estimate=y0)
+    step = VectorEntrypointStep("entrypoint", vector=target)
     step(ctx)
     assert "rhs" in ctx.extras
     assert "rhs_coefficients" in ctx.extras
+    assert ctx.target is not None
 
 
 def test_pipeline_run_matches_facade() -> None:
@@ -65,8 +67,8 @@ def test_pipeline_run_matches_facade() -> None:
     frame = ff.RandomFrame(6, 14, rng=rng)
     x = rng.standard_normal((6, 1))
     x = x / np.linalg.norm(x)
-    steps = frame_algorithm_steps(7, alpha=None)
-    a = ff.reconstruct(frame, x, steps)
+    steps = frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), 7, alpha=None)
+    a = ff.reconstruct(frame, steps)
     b = ff.frame_algorithm(frame, x, num_iters=7, alpha=None)
     np.testing.assert_allclose(a["estimate"], b["estimate"], rtol=0, atol=1e-12)
 
@@ -88,10 +90,9 @@ def test_mutation_autotrace_on_estimate() -> None:
 def test_inplace_setitem_logged() -> None:
     rng = _rng(6)
     frame = ff.RandomFrame(3, 7, rng=rng)
-    target = as_column(rng.standard_normal((3, 1)))
-    y0 = np.zeros_like(target)
-    ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    run(ctx, frame_algorithm_steps(1))
+    x = rng.standard_normal((3, 1))
+    ctx = ff.make_context(frame)
+    run(ctx, frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), 1))
     n = len(ctx.mutation_log)
     ctx.estimate[0, 0] = 3.14
     assert len(ctx.mutation_log) == n + 1
@@ -102,10 +103,9 @@ def test_inplace_setitem_logged() -> None:
 def test_inplace_ufunc_out_logged() -> None:
     rng = _rng(7)
     frame = ff.RandomFrame(3, 7, rng=rng)
-    target = as_column(rng.standard_normal((3, 1)))
-    y0 = np.zeros_like(target)
-    ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
-    run(ctx, frame_algorithm_steps(1))
+    x = rng.standard_normal((3, 1))
+    ctx = ff.make_context(frame)
+    run(ctx, frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), 1))
     n = len(ctx.mutation_log)
     np.add(ctx.estimate, 0.5, out=ctx.estimate)
     assert len(ctx.mutation_log) == n + 1
@@ -116,10 +116,9 @@ def test_mutation_autotrace_disabled() -> None:
     rng = _rng(5)
     frame = ff.RandomFrame(4, 9, rng=rng)
     target = as_column(rng.standard_normal((4, 1)))
-    y0 = np.zeros_like(target)
-    ctx = ReconstructionContext(frame=frame, target=target, estimate=y0)
+    ctx = ff.make_context(frame)
     ctx.autotrace_enabled = False
-    PrecomputeRhsStep("pre")(ctx)
+    VectorEntrypointStep("entrypoint", vector=target)(ctx)
     FrameAlgorithmStep("fa", alpha=0.1)(ctx)
     assert ctx.mutation_log == []
 
@@ -134,6 +133,8 @@ def test_save_load_roundtrip(tmp_path: Path) -> None:
     save_run(base, out)
     loaded = load_run(base)
     np.testing.assert_allclose(loaded["estimate"], out["estimate"])
+    assert loaded["target"] is not None
+    assert out["target"] is not None
     np.testing.assert_allclose(loaded["target"], out["target"])
     assert "frame_algorithm" in loaded["trace"]
     ml_out = out["mutation_log"]
@@ -142,5 +143,10 @@ def test_save_load_roundtrip(tmp_path: Path) -> None:
     for row_a, row_b in zip(ml_ld, ml_out, strict=True):
         assert row_a["field"] == row_b["field"]
         assert row_a.get("kind") == row_b.get("kind")
-        np.testing.assert_allclose(row_a["value"], row_b["value"])
-        np.testing.assert_allclose(row_a["prev"], row_b["prev"])
+        for k in ("value", "prev"):
+            va, vb = row_a.get(k), row_b.get(k)
+            if va is None and vb is None:
+                continue
+            assert va is not None
+            assert vb is not None
+            np.testing.assert_allclose(va, vb)

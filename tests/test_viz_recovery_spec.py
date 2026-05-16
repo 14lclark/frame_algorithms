@@ -53,7 +53,7 @@ def _signal_result(num_iters: int = 3) -> dict[str, Any]:
         "target": target,
         "trace": {
             "frame_algorithm": rows,
-            "precompute_rhs": pre,
+            "entrypoint": pre,
         },
         "extras": extras,
     }
@@ -100,7 +100,7 @@ def test_activation_rhs_vector_length_mismatch() -> None:
 
 def test_recovery_analysis_coefficient_timeseries() -> None:
     trace = {
-        "precompute_rhs": [
+        "entrypoint": [
             {
                 "raw_coefficients": np.array([1.0, 2.0]),
                 "rhs_coefficients": np.array([0.5, 2.0]),
@@ -162,7 +162,7 @@ def test_build_coefficient_spec_uses_coefficient_axes() -> None:
     # Snapshot 0 of the moving stem is the activated coefficients.
     np.testing.assert_allclose(
         moving.data.ys[0],
-        res["trace"]["precompute_rhs"][0]["rhs_coefficients"],
+        res["trace"]["entrypoint"][0]["rhs_coefficients"],
     )
     # Error series mapped to coefficient timeline length (one extra leading snapshot).
     err_glyph = err.glyphs[0]

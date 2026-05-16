@@ -1,4 +1,9 @@
-"""Basic pipeline steps: analysis, synthesis, vector maps, RHS precompute."""
+"""Basic pipeline steps: analysis, synthesis, vector maps.
+
+Pipeline seeding (building the algorithm's fixed RHS) lives in
+:mod:`frameflow.pipeline.entrypoints` and is enforced as the first
+step of every pipeline.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +19,6 @@ from frameflow.pipeline.protocols import CoefficientTransform, VectorTransform
 
 __all__ = [
     "AnalysisStep",
-    "PrecomputeRhsStep",
     "SynthesisStep",
     "VectorMapStep",
 ]
@@ -36,6 +40,8 @@ class AnalysisStep:
         if self.vector_field not in ("estimate", "target"):
             raise ValueError("vector_field must be 'estimate' or 'target'")
         vec = ctx.estimate if self.vector_field == "estimate" else ctx.target
+        if vec is None:
+            raise ValueError(f"AnalysisStep needs ctx.{self.vector_field} to be set; got None")
         input_vector = as_column(vec).copy()
         raw = ctx.frame.analysis(input_vector)
         coeffs: npt.NDArray[np.floating[Any]]
@@ -91,6 +97,8 @@ class VectorMapStep:
 
     def __call__(self, ctx: ReconstructionContext) -> ReconstructionContext:
         arr = ctx.estimate if self.vector_field == "estimate" else ctx.target
+        if arr is None:
+            raise ValueError(f"VectorMapStep needs ctx.{self.vector_field} to be set; got None")
         vector_before = as_column(arr).copy()
         new_arr, meta = self.transform(vector_before)
         if self.vector_field == "estimate":
@@ -102,38 +110,5 @@ class VectorMapStep:
             vector_before=vector_before,
             vector=new_arr.copy(),
             transform_metadata=meta,
-        )
-        return ctx
-
-
-@dataclass
-class PrecomputeRhsStep:
-    """Precompute the fixed RHS ``S(activation(T* target))``.
-
-    Stores ``rhs`` and ``rhs_coefficients`` on ``ctx.extras`` and records
-    them to ``trace``.
-    """
-
-    name: str
-    activation: CoefficientTransform | None = None
-
-    def __call__(self, ctx: ReconstructionContext) -> ReconstructionContext:
-        raw = ctx.frame.analysis(as_column(ctx.target))
-        coeffs: npt.NDArray[np.floating[Any]]
-        if self.activation is None:
-            coeffs = raw
-            act_meta: dict[str, Any] | None = {}
-        else:
-            coeffs, act_meta = self.activation(raw)
-        rhs = ctx.frame.synthesis(coeffs)
-        ctx.extras["rhs_coefficients"] = coeffs
-        ctx.extras["rhs"] = rhs
-        ctx.record(
-            self.name,
-            target=ctx.target.copy(),
-            rhs=rhs.copy(),
-            rhs_coefficients=coeffs.copy(),
-            raw_coefficients=raw.copy(),
-            activation_metadata=act_meta,
         )
         return ctx

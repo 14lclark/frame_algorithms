@@ -67,8 +67,48 @@ print("frame bounds (A, B) =", frame.frame_bounds)
 ```
 
 - Use **column vectors** with shape `(n, 1)` (like MATLAB `n×1`).
-- `out` is a `RunResult` `TypedDict`: `estimate`, `target`, `trace`, `extras`, `mutation_log`. The trace lives under `out["trace"]["frame_algorithm"]` as a list of per-iteration payloads.
+- `out` is a `RunResult` `TypedDict`: `estimate`, `target` (or `None`), `trace`, `extras`, `mutation_log`. The trace lives under `out["trace"]["frame_algorithm"]` as a list of per-iteration payloads.
 - The standard frame algorithm is also known as **Landweber iteration** in inverse-problems literature; we call it `frame_algorithm` in code, traces, and docs.
+
+### Two ways in: target vs. measurement coefficients
+
+In R&D / testing you start from a known signal `x` (length `n`, the
+ambient dimension). In production you only have the **measurements** (the
+analysis coefficients, length `m`, the number of frame vectors). The
+polymorphic `ff.frame_algorithm` dispatches on the input shape:
+
+```python
+out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> R&D path
+out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> measurement path
+```
+
+For square frames (`n == m`) the dispatch is ambiguous; call the explicit
+named variants instead:
+
+```python
+out = ff.frame_algorithm_on_vector(frame, x, num_iters=20)
+out = ff.frame_algorithm_on_coefficients(frame, c, num_iters=20)
+```
+
+For **synthetic experiments** where you compute (or perturb) the
+coefficients yourself but still know the ground-truth signal — noise
+studies, model-mismatch experiments, replay from disk — pass both:
+
+```python
+out = ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, num_iters=20)
+```
+
+The algorithm iterates on the supplied `c`; the target is recorded so
+per-iteration `error = ||x - y||` is still well-defined.
+
+Internally each path picks the appropriate
+[`EntrypointStep`](docs/pipeline-and-context.md)
+(`VectorEntrypointStep`, `CoefficientEntrypointStep`, or
+`VectorAndCoefficientEntrypointStep`) as the first step of the
+pipeline; the runner enforces this. With a target, every iteration records
+`error = ||x - y||`. Without one, `error` is `NaN` and the algorithm-side
+`residual_norm = ||rhs - S y||` is the natural convergence metric (always
+recorded).
 
 ### Frame metrics — all via dot notation
 
@@ -105,13 +145,16 @@ The facade is a thin shim over a transparent pipeline you can edit:
 
 ```python
 import frameflow as ff
-from frameflow.pipeline import frame_algorithm_steps, VectorMapStep
+from frameflow.pipeline import (
+    VectorEntrypointStep, VectorMapStep, frame_algorithm_steps,
+)
 
-steps = frame_algorithm_steps(num_iters=20, alpha=None)
-# Splice in your own step:
+entrypoint = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entrypoint, num_iters=20, alpha=None)
+# Splice in your own step right after the entrypoint:
 steps.insert(1, VectorMapStep("clip", vector_field="estimate",
                                transform=lambda v: (np.clip(v, -1, 1), {})))
-out = ff.reconstruct(frame, x, steps)
+out = ff.reconstruct(frame, steps)
 ```
 
 See **`docs/pipeline-and-context.md`**.

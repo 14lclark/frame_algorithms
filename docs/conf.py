@@ -40,8 +40,8 @@ sys.path.insert(0, str(SRC_DIR))
 # Upstream tracking issue: executablebooks/myst-parser; once myst-parser
 # guards the removal, this block can go away.
 # ---------------------------------------------------------------------------
-from sphinx.transforms import UnreferencedFootnotesDetector
 import myst_parser.sphinx_ext.main as _myst_main
+from sphinx.transforms import UnreferencedFootnotesDetector
 
 _orig_myst_setup_sphinx = _myst_main.setup_sphinx
 

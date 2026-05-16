@@ -40,14 +40,15 @@ state from a previous run.
 1. **Setup** — imports and a random frame.
 2. **First reconstruction** — ``ff.frame_algorithm`` + the result dict.
 3. **Inspecting the trace** — per-iteration payloads.
-4. **Frame metrics** — coherence, spark, the Welch bound, and the cache.
-5. **The canonical dual** — exact reconstruction + the involution invariant.
-6. **Visualizing** — high-level wrappers and `viz` deep dive.
-7. **Adding an activation** — saturated measurements, side-by-side comparison.
-8. **Facade vs pipeline** — the easy facade *is* a three-line composition.
-9. **Custom step** — splicing a one-shot warm start.
-10. **Mutation log** — automatic field-level audit, scoped to one run.
-11. **Saving and loading** — ``save_run`` / ``load_run`` round-trip.
+4. **Coefficients-as-input** — the real-world / measurement path.
+5. **Frame metrics** — coherence, spark, the Welch bound, and the cache.
+6. **The canonical dual** — exact reconstruction + the involution invariant.
+7. **Visualizing** — high-level wrappers and `viz` deep dive.
+8. **Adding an activation** — saturated measurements, side-by-side comparison.
+9. **Facade vs pipeline** — the easy facade *is* a three-line composition.
+10. **Custom step** — splicing a one-shot warm start.
+11. **Mutation log** — automatic field-level audit, scoped to one run.
+12. **Saving and loading** — ``save_run`` / ``load_run`` round-trip.
 
 ```{seealso}
 The numbered scripts in the ``examples/`` directory of the repository cover
@@ -163,7 +164,68 @@ print(f"contraction:  {errors[-1] / errors[0]:.3e} over {len(errors)} iterations
     (
         "markdown",
         """
-## 4 — Frame metrics
+## 4 — Coefficients as input (the real-world path)
+
+In a real recovery problem you do not know the underlying signal — you only
+have its measurements (the frame coefficients, often after a sensor
+activation). The polymorphic ``ff.frame_algorithm`` dispatches by input
+length: a vector of length ``n`` (the ambient dimension) goes through the
+R&D path; a coefficient array of length ``m`` (the number of frame
+vectors) goes through the measurement path. ``ff.frame_algorithm_on_vector``
+and ``ff.frame_algorithm_on_coefficients`` are the explicit named variants.
+
+Internally each entrypoint becomes the first step of the pipeline
+(``VectorEntrypointStep`` or ``CoefficientEntrypointStep``). The measurement
+path leaves ``ctx.target`` as ``None`` and ``error`` as ``NaN``; every
+iteration records ``residual_norm = ||rhs - S y||`` as the natural
+convergence diagnostic when you don't know the ground truth.
+""",
+    ),
+    (
+        "code",
+        """
+# Compute coefficients ourselves so we can sanity-check the result.
+c = frame.analysis(x)
+# c has length m, so polymorphic dispatch routes to the coefficient path
+# (equivalent to ff.frame_algorithm_on_coefficients(frame, c, num_iters=NUM_ITERS)).
+out_meas = ff.frame_algorithm(frame, c, num_iters=NUM_ITERS)
+
+assert out_meas["target"] is None
+residuals = np.array(
+    [row["residual_norm"] for row in out_meas["trace"]["frame_algorithm"]]
+)
+print(f"residual_norm: start={residuals[0]:.3e}, end={residuals[-1]:.3e}")
+print(f"||x - estimate|| (we compute this outside the algorithm): "
+      f"{float(np.linalg.norm(x - out_meas['estimate'])):.3e}")
+""",
+    ),
+    (
+        "markdown",
+        """
+There's a third built-in entrypoint for **synthetic experiments**: pass
+both a known target and pre-computed (possibly perturbed) coefficients.
+The algorithm iterates on the supplied coefficients but ``ctx.target``
+is set, so ``error = ||x - y||`` stays well-defined. Useful for noise
+studies and model-mismatch experiments.
+""",
+    ),
+    (
+        "code",
+        """
+c_noisy = c + 0.01 * rng.standard_normal(c.shape)
+out_synth = ff.frame_algorithm_on_vector_and_coefficients(
+    frame, x, c_noisy, num_iters=NUM_ITERS,
+)
+errs = [row["error"] for row in out_synth["trace"]["frame_algorithm"]]
+print(f"error: start={errs[0]:.3e}, end={errs[-1]:.3e}")
+print(f"||x - estimate|| (direct): "
+      f"{float(np.linalg.norm(x - out_synth['estimate'])):.3e}")
+""",
+    ),
+    (
+        "markdown",
+        """
+## 5 — Frame metrics
 
 Every frame ships a suite of metrics — both operators
 (``frame_operator``, ``gram_matrix``) and scalars (``A``, ``B``,
@@ -192,7 +254,7 @@ print(f"frame.spark(max_subset_size=2) = {frame.spark(max_subset_size=2)!r}")
     (
         "markdown",
         """
-## 5 — The canonical dual
+## 6 — The canonical dual
 
 The canonical dual frame ``G = {S^{-1} f_i}`` is the textbook recipe for
 exact reconstruction. ``frameflow`` caches it bidirectionally:
@@ -215,7 +277,7 @@ print(f"canonical_dual(canonical_dual(frame)) is frame? "
     (
         "markdown",
         """
-## 6 — Visualizing the run
+## 7 — Visualizing the run
 
 For the common cases — animated stems, an error curve, a single-snapshot
 coefficient stem — the facade ships **thin wrappers** that build a
@@ -277,11 +339,11 @@ writing a video / GIF output.
     (
         "markdown",
         """
-## 7 — Adding an activation
+## 8 — Adding an activation
 
 Now we model a **saturating** sensor: every coefficient with magnitude above
-0.45 is clipped. The activation is applied once, inside
-``PrecomputeRhsStep``, so the iteration itself stays linear in
+0.45 is clipped. The activation is applied once, inside the
+``VectorEntrypointStep``, so the iteration itself stays linear in
 ``estimate``.
 """,
     ),
@@ -296,9 +358,9 @@ activation = partial(saturation, sat_level)
 
 out_sat = ff.frame_algorithm(frame, x, num_iters=NUM_ITERS, activation=activation)
 
-raw = out_sat["trace"]["precompute_rhs"][0]["raw_coefficients"]
+raw = out_sat["trace"]["entrypoint"][0]["raw_coefficients"]
 rhs_c = out_sat["extras"]["rhs_coefficients"]
-mask = out_sat["trace"]["precompute_rhs"][0]["activation_metadata"]["saturated_indices"]
+mask = out_sat["trace"]["entrypoint"][0]["activation_metadata"]["saturated_indices"]
 n_sat = int(np.sum(mask))
 print(f"saturation level: ±{sat_level}")
 print(f"{n_sat} of {raw.size} coefficients saturated")
@@ -326,7 +388,7 @@ fig
     (
         "markdown",
         """
-## 8 — Facade vs explicit pipeline
+## 9 — Facade vs explicit pipeline
 
 ``ff.frame_algorithm`` is a three-line composition over the explicit
 pipeline. The block below is **equivalent** — running it produces an
@@ -337,10 +399,12 @@ identical context, trace, and final estimate.
         "code",
         """
 from frameflow import make_context
-from frameflow.pipeline import frame_algorithm_steps, run
+from frameflow.pipeline import VectorEntrypointStep, frame_algorithm_steps, run
 
-steps = frame_algorithm_steps(num_iters=NUM_ITERS)
-ctx = make_context(frame, x)
+# Every pipeline starts with an EntrypointStep; the runner enforces this.
+entrypoint = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entrypoint, num_iters=NUM_ITERS)
+ctx = make_context(frame)
 run(ctx, steps)
 
 facade = ff.frame_algorithm(frame, x, num_iters=NUM_ITERS)
@@ -353,17 +417,17 @@ print(
     (
         "markdown",
         """
-## 9 — Custom step
+## 10 — Custom step
 
 Any callable with a ``name`` attribute and a ``(ctx) -> ctx`` signature is a
 ``Step``. Here we splice in a one-shot warm start that initialises the
-estimate to ``½ S T* x`` (a crude midpoint) right after the precompute.
+estimate to ``½ S T* x`` (a crude midpoint) right after the entrypoint.
 """,
     ),
     (
         "code",
         """
-from frameflow.pipeline import frame_algorithm_steps
+from frameflow.pipeline import VectorEntrypointStep, frame_algorithm_steps
 
 def warm_start(ctx):
     seed = 0.5 * ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
@@ -374,9 +438,10 @@ def warm_start(ctx):
     return ctx
 warm_start.name = "warm_start"
 
-steps = frame_algorithm_steps(num_iters=NUM_ITERS, alpha=None)
+entrypoint = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entrypoint, num_iters=NUM_ITERS, alpha=None)
 steps.insert(1, warm_start)
-out_warm = ff.reconstruct(frame, x, steps)
+out_warm = ff.reconstruct(frame, steps)
 
 print("step names in trace:", list(out_warm["trace"].keys()))
 print(f"initial error after warm start:",
@@ -404,7 +469,7 @@ fig
     (
         "markdown",
         """
-## 10 — Mutation log
+## 11 — Mutation log
 
 ``ReconstructionContext`` keeps an automatic **field-level audit** when
 ``autotrace_enabled`` (master switch) and ``autotrace_inplace`` (in-place
@@ -453,7 +518,7 @@ per-run ``pipeline_mutation_log()`` scope helper.
     (
         "markdown",
         """
-## 11 — Saving and loading
+## 12 — Saving and loading
 
 ``save_run`` produces a ``.npz`` (arrays) and a ``.trace.json`` sidecar (the
 trace + mutation log + any non-array extras). ``load_run`` rebuilds a

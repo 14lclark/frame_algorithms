@@ -16,7 +16,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 import frameflow as ff  # noqa: E402
 from frameflow import viz  # noqa: E402
-from frameflow.pipeline import frame_algorithm_steps  # noqa: E402
 from frameflow.reconstruct import RunResult  # noqa: E402
 
 
@@ -25,7 +24,7 @@ def _small_result() -> RunResult:
     frame = ff.RandomFrame(5, 14, is_unit=True, rng=rng)
     x = rng.standard_normal((5, 1))
     x = x / np.linalg.norm(x)
-    return ff.reconstruct(frame, x, frame_algorithm_steps(6, alpha=None))
+    return ff.frame_algorithm(frame, x, num_iters=6)
 
 
 def test_render_static_figure_no_animation() -> None:

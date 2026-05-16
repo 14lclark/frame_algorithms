@@ -90,29 +90,81 @@ What just happened:
 
   | key | type | meaning |
   |-----|------|---------|
-  | `target` | `(8, 1)` ndarray | the input `x` as a column vector |
+  | `target` | `(8, 1)` ndarray or `None` | the input `x` as a column vector, or `None` in the measurement path |
   | `estimate` | `(8, 1)` ndarray | final iterate |
   | `trace` | `dict[str, list[dict]]` | one list per step name |
-  | `extras` | `dict[str, Any]` | `rhs`, `rhs_coefficients`, … |
+  | `extras` | `dict[str, Any]` | `rhs`, `rhs_coefficients`, optional `last_synthesis`, … |
   | `mutation_log` | `list[dict]` | field-level audit; see {doc}`tracing-and-mutation-log` |
+
+## Two input paths: target vs. coefficients
+
+In an R&D / testing setting you know the ground-truth signal and let the
+library compute the measurements for you. In a real recovery scenario
+you only have the measurements — the frame coefficients (typically
+`T* x`, possibly after a sensor activation). Both paths run through the
+same iteration; they differ only in the **entrypoint step** that seeds
+the algorithm's RHS.
+
+`ff.frame_algorithm` dispatches between them automatically based on the
+length of the input array:
+
+```python
+out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> R&D path
+out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> measurement path
+```
+
+For square frames (where `n == m`) the dispatch is ambiguous — call the
+explicit named function instead:
+
+```python
+out = ff.frame_algorithm_on_vector(frame, x, num_iters=20)
+out = ff.frame_algorithm_on_coefficients(frame, c, num_iters=20)
+```
+
+There's a third built-in for the **synthetic-experiment** shape, where
+you generate (possibly noisy) coefficients yourself but still know the
+ground-truth signal you were measuring:
+
+```python
+c = frame.analysis(x) + 0.01 * rng.standard_normal((m, 1))   # noisy measurements
+out = ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, num_iters=20)
+```
+
+The algorithm iterates on the supplied `c` (exactly as in the
+measurement path), but `error = ||x - y||` is recorded per iteration
+because the entrypoint also stores `x` as `ctx.target`.
+
+Per-iteration metrics live on the trace either way. With a target, every
+row carries `error = ||x - y||`; without one, `error` is `NaN` and the
+algorithm-side `residual_norm = ||rhs - S y||` is the natural convergence
+diagnostic:
+
+```python
+residuals = [row["residual_norm"] for row in out_meas["trace"]["frame_algorithm"]]
+```
 
 ## Looking behind the curtain
 
-`frame_algorithm` is a thin facade over the explicit pipeline:
+`frame_algorithm_on_vector` is a thin facade over the explicit pipeline:
 
 ```python
 from frameflow import make_context
-from frameflow.pipeline import frame_algorithm_steps, run
+from frameflow.pipeline import (
+    VectorEntrypointStep, frame_algorithm_steps, run,
+)
 
-steps = frame_algorithm_steps(num_iters=20)
-ctx = make_context(frame, x)
+entrypoint = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entrypoint, num_iters=20)
+ctx = make_context(frame)
 run(ctx, steps)
 
 # ctx.estimate, ctx.trace, ctx.extras, ctx.mutation_log all live here.
 ```
 
-Anything you can do with `frame_algorithm` you can also do this way, with the
-added flexibility to splice extra steps in, re-run on a single context, swap
+The runner enforces that the first step of every pipeline is an
+{class}`~frameflow.pipeline.entrypoints.EntrypointStep`. Anything you
+can do with `frame_algorithm` you can also do this way, with the added
+flexibility to splice extra steps in, re-run on a single context, swap
 the algorithm step out, or inspect `ctx` mid-run.
 
 ## Looking at the trace
@@ -128,7 +180,8 @@ last["estimate_before"]       # iterate at the start of this step
 last["analysis_coefficients"] # T* y for the current y
 last["residual"]              # rhs - S T* y
 last["alpha"]                 # step size (2 / (A+B) by default)
-last["error"]                 # ||target - estimate|| after the step
+last["error"]                 # ||target - estimate|| after the step (NaN if no target)
+last["residual_norm"]         # ||rhs - S T* y|| after the step (always recorded)
 ```
 
 The trace is the single source of truth for plotting, debugging, and
@@ -301,10 +354,11 @@ Install the viz extra: `pip install "frameflow[viz]"` (or
 :icon: alert
 
 A {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep` ran before
-{class}`~frameflow.pipeline.steps.PrecomputeRhsStep` populated
+an {class}`~frameflow.pipeline.entrypoints.EntrypointStep` populated
 `ctx.extras["rhs"]`. Use
-{func}`frameflow.pipeline.frame_algorithm_steps` or order your steps so the
-precompute runs first.
+{func}`frameflow.pipeline.frame_algorithm_steps` (which automatically
+places the entrypoint first) or order your custom steps so an
+`EntrypointStep` runs first.
 ::::
 
 ::::{dropdown} `AttributeError: 'numpy.ndarray' object has no attribute 'mutation_log'`

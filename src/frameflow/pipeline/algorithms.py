@@ -34,14 +34,22 @@ class FrameAlgorithmStep:
     def __call__(self, ctx: ReconstructionContext) -> ReconstructionContext:
         rhs = ctx.extras.get("rhs")
         if rhs is None:
-            raise ValueError("extras['rhs'] missing; run PrecomputeRhsStep first")
+            raise ValueError(
+                "extras['rhs'] missing; the first step of the pipeline must be "
+                "an EntrypointStep (e.g. VectorEntrypointStep or "
+                "CoefficientEntrypointStep)"
+            )
         estimate_before = ctx.estimate.copy()
         analysis_coefficients = ctx.frame.analysis(as_column(ctx.estimate))
         Sy = ctx.frame.synthesis(analysis_coefficients)
         residual = rhs - Sy
         a = self._resolve_alpha(ctx)
         ctx.estimate = estimate_before + a * residual
-        err = float(np.linalg.norm(ctx.target - ctx.estimate))
+        residual_norm = float(np.linalg.norm(residual))
+        if ctx.target is not None:
+            err = float(np.linalg.norm(ctx.target - ctx.estimate))
+        else:
+            err = float("nan")
         ctx.record(
             self.name,
             estimate_before=estimate_before,
@@ -52,6 +60,7 @@ class FrameAlgorithmStep:
             estimate=ctx.estimate.copy(),
             alpha=a,
             error=err,
+            residual_norm=residual_norm,
         )
         return ctx
 

@@ -173,9 +173,10 @@ flowchart LR
 ```
 
 The two halves are decoupled cleanly: the activation lives in the
-**precompute** step
-({class}`~frameflow.pipeline.steps.PrecomputeRhsStep`) that fixes
-`rhs` once; the iterations
+**entrypoint** step
+({class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` or
+{class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`) that
+fixes `rhs` once; the iterations
 ({class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`) stay linear
 in $y$.
 
@@ -237,11 +238,10 @@ exactly. We can simulate that:
 
 ```python
 import numpy as np
-from frameflow import Frame
+from frameflow import Frame, make_context
 from frameflow.pipeline import (
     FrameAlgorithmStep,
-    PrecomputeRhsStep,
-    ReconstructionContext,
+    VectorEntrypointStep,
     run,
 )
 
@@ -252,11 +252,9 @@ frame = Frame(T)
 
 rng = np.random.default_rng(0)
 x = rng.standard_normal((4, 1))
-ctx = ReconstructionContext(
-    frame=frame, target=x, estimate=np.zeros_like(x),
-)
+ctx = make_context(frame)
 run(ctx, [
-    PrecomputeRhsStep("precompute"),
+    VectorEntrypointStep("entrypoint", vector=x),
     FrameAlgorithmStep("frame_algorithm", alpha=1.0),
 ])
 np.allclose(ctx.estimate, x)   # True

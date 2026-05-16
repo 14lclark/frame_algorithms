@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 
 import frameflow as ff
-from frameflow.pipeline import ReconstructionContext, frame_algorithm_steps, function_step
+from frameflow.pipeline import (
+    ReconstructionContext,
+    VectorEntrypointStep,
+    frame_algorithm_steps,
+    function_step,
+)
 
 
 def dampen(ctx: ReconstructionContext) -> ReconstructionContext:
@@ -20,9 +25,9 @@ def main() -> None:
     frame = ff.RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True, rng=rng)
     x = ff.random_unit_vector(dim, rng=rng)
 
-    steps = frame_algorithm_steps(5)
+    steps = frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), 5)
     steps.insert(1, function_step("dampen", dampen))
-    out = ff.reconstruct(frame, x, steps)
+    out = ff.reconstruct(frame, steps)
     print("steps in trace:", sorted(out["trace"].keys()))
 
 

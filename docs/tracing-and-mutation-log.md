@@ -79,12 +79,13 @@ ctx.record("my_step", state_now=ctx.estimate.copy())   # not just `ctx.estimate`
 
 * - Step
   - Keys (in trace rows)
-* - {class}`~frameflow.pipeline.steps.PrecomputeRhsStep`
-  - `target`, `rhs`, `rhs_coefficients`, `raw_coefficients`,
-    `activation_metadata`
+* - {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` /
+    {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`
+  - `target` (may be `None` in the measurement path), `rhs`,
+    `rhs_coefficients`, `raw_coefficients`, `activation_metadata`
 * - {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
   - `estimate_before`, `analysis_coefficients`, `Sy`, `residual`, `rhs`,
-    `estimate`, `alpha`, `error`
+    `estimate`, `alpha`, `error` (`NaN` if no target), `residual_norm`
 * - {class}`~frameflow.pipeline.steps.AnalysisStep`
   - `input_vector`, `raw_coefficients`, `coefficients`,
     `transform_metadata`, `vector_field`

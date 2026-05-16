@@ -1,14 +1,17 @@
 """Easy facade for running reconstructions and plotting results.
 
-This module is the on-ramp for first-time users. The :func:`frame_algorithm`
-function and the three ``plot_*`` wrappers cover the common case in a
-single call each. They are deliberately thin: each docstring shows the
-exact composition of pipeline primitives the facade expands to so users
-can drop down to the explicit form when they need more control.
+This module is the on-ramp for first-time users. The
+:func:`frame_algorithm_on_vector` and :func:`frame_algorithm_on_coefficients`
+functions are thin wrappers over the composable pipeline: each picks
+the appropriate :class:`~frameflow.pipeline.entrypoints.EntrypointStep`
+subclass for its input flavour and runs the standard frame iterations.
+:func:`frame_algorithm` dispatches between them based on the length of
+the input array.
 
 For advanced compositions (custom step ordering, mixing algorithms,
-inspecting the live context), use the ``frameflow.pipeline``
-subpackage directly.
+inspecting the live context), use the ``frameflow.pipeline`` subpackage
+directly. The plot wrappers (``plot_recovery_stems`` etc.) live here
+too and return live backend objects you can keep customising.
 """
 
 from __future__ import annotations
@@ -23,6 +26,12 @@ from frameflow.frame.base import Frame
 from frameflow.linalg import as_column
 from frameflow.pipeline.builders import frame_algorithm_steps
 from frameflow.pipeline.context import ReconstructionContext
+from frameflow.pipeline.entrypoints import (
+    CoefficientEntrypointStep,
+    EntrypointStep,
+    VectorAndCoefficientEntrypointStep,
+    VectorEntrypointStep,
+)
 from frameflow.pipeline.protocols import CoefficientTransform, Step
 from frameflow.pipeline.runner import run as _run_pipeline
 from frameflow.tracing import strip_tracing_subtype
@@ -33,6 +42,9 @@ if TYPE_CHECKING:
 __all__ = [
     "RunResult",
     "frame_algorithm",
+    "frame_algorithm_on_coefficients",
+    "frame_algorithm_on_vector",
+    "frame_algorithm_on_vector_and_coefficients",
     "get_errors",
     "make_context",
     "plot_coefficients",
@@ -47,10 +59,12 @@ class RunResult(TypedDict):
     """Structured return from :func:`reconstruct` / :func:`frame_algorithm`.
 
     A plain ``dict`` so it round-trips cleanly to JSON / MATLAB / disk.
+    ``target`` is ``None`` in the real-world / measurement path where
+    only frame coefficients are known.
     """
 
     estimate: npt.NDArray[np.floating[Any]]
-    target: npt.NDArray[np.floating[Any]]
+    target: npt.NDArray[np.floating[Any]] | None
     trace: dict[str, list[dict[str, Any]]]
     extras: dict[str, Any]
     mutation_log: list[dict[str, Any]]
@@ -58,20 +72,34 @@ class RunResult(TypedDict):
 
 def make_context(
     frame: Frame,
-    target: npt.NDArray[np.floating[Any]],
     *,
     y0: npt.NDArray[np.floating[Any]] | None = None,
 ) -> ReconstructionContext:
-    """Build a :class:`ReconstructionContext` in column form."""
-    t = as_column(target)
-    y = as_column(y0) if y0 is not None else np.zeros_like(t)
-    return ReconstructionContext(frame=frame, target=t, estimate=y)
+    """Build a fresh :class:`ReconstructionContext` for a pipeline.
+
+    The context starts with ``target=None`` and ``estimate=y0`` (zeros
+    of the frame's dtype if ``y0`` is ``None``). The first step of the
+    pipeline -- always an
+    :class:`~frameflow.pipeline.entrypoints.EntrypointStep` -- is
+    responsible for seeding ``target`` (or leaving it ``None``) and
+    populating ``extras["rhs"]``.
+    """
+    if y0 is not None:
+        estimate = as_column(np.asarray(y0))
+    else:
+        estimate = np.zeros((frame.vector_space_dim, 1), dtype=frame.dtype)
+    return ReconstructionContext(frame=frame, target=None, estimate=estimate)
 
 
 def _to_result(ctx: ReconstructionContext) -> RunResult:
+    target_out: npt.NDArray[np.floating[Any]] | None
+    if ctx.target is None:
+        target_out = None
+    else:
+        target_out = strip_tracing_subtype(np.asarray(ctx.target))
     return {
         "estimate": strip_tracing_subtype(np.asarray(ctx.estimate)),
-        "target": strip_tracing_subtype(np.asarray(ctx.target)),
+        "target": target_out,
         "trace": ctx.trace,
         "extras": dict(ctx.extras),
         "mutation_log": list(ctx.pipeline_mutation_log()),
@@ -80,50 +108,228 @@ def _to_result(ctx: ReconstructionContext) -> RunResult:
 
 def reconstruct(
     frame: Frame,
-    target: npt.NDArray[np.floating[Any]],
     steps: list[Step],
     *,
     y0: npt.NDArray[np.floating[Any]] | None = None,
 ) -> RunResult:
-    """Run an ordered list of steps and return arrays, trace, and extras.
+    """Run an ordered list of steps and return the structured result.
 
     Thin wrapper over :func:`frameflow.pipeline.run` plus
-    :func:`make_context`.
+    :func:`make_context`. ``steps[0]`` must be an
+    :class:`~frameflow.pipeline.entrypoints.EntrypointStep` (typically
+    :class:`VectorEntrypointStep` or :class:`CoefficientEntrypointStep`);
+    the runner enforces this.
     """
-    ctx = make_context(frame, target, y0=y0)
+    ctx = make_context(frame, y0=y0)
     _run_pipeline(ctx, steps)
     return _to_result(ctx)
+
+
+def _run_frame_algorithm(
+    frame: Frame,
+    entrypoint: EntrypointStep,
+    num_iters: int,
+    *,
+    alpha: float | str | None,
+    y0: npt.NDArray[np.floating[Any]] | None,
+) -> RunResult:
+    steps = frame_algorithm_steps(entrypoint, num_iters, alpha=alpha)
+    ctx = make_context(frame, y0=y0)
+    _run_pipeline(ctx, steps)
+    return _to_result(ctx)
+
+
+def frame_algorithm_on_vector(
+    frame: Frame,
+    vector: npt.NDArray[np.floating[Any]],
+    num_iters: int = 20,
+    *,
+    activation: CoefficientTransform | None = None,
+    alpha: float | str | None = None,
+    y0: npt.NDArray[np.floating[Any]] | None = None,
+    entrypoint_name: str = "entrypoint",
+) -> RunResult:
+    """Run the frame algorithm seeded from a known signal-space vector.
+
+    This is the R&D / testing path: the ground truth ``vector`` is
+    analysed (``T* vector``), an optional ``activation`` is applied to
+    model a nonlinear measurement, and the synthesised result becomes
+    the algorithm's fixed RHS. Per-iteration ``error = ||x - y||`` is
+    recorded.
+
+    This is exactly equivalent to::
+
+        from frameflow.pipeline import (
+            VectorEntrypointStep, frame_algorithm_steps, run,
+        )
+        steps = frame_algorithm_steps(
+            VectorEntrypointStep("entrypoint", vector=vector, activation=activation),
+            num_iters, alpha=alpha,
+        )
+        ctx = make_context(frame, y0=y0)
+        run(ctx, steps)
+
+    The same gradient iteration is often called the **Landweber
+    iteration** in inverse-problems literature.
+    """
+    entry = VectorEntrypointStep(entrypoint_name, vector=vector, activation=activation)
+    return _run_frame_algorithm(frame, entry, num_iters, alpha=alpha, y0=y0)
+
+
+def frame_algorithm_on_coefficients(
+    frame: Frame,
+    coefficients: npt.NDArray[np.floating[Any]],
+    num_iters: int = 20,
+    *,
+    activation: CoefficientTransform | None = None,
+    alpha: float | str | None = None,
+    y0: npt.NDArray[np.floating[Any]] | None = None,
+    entrypoint_name: str = "entrypoint",
+) -> RunResult:
+    """Run the frame algorithm seeded from pre-measured frame coefficients.
+
+    This is the real-world / measurement path: only the measurement
+    coefficients are known (e.g. straight from a sensor or a previous
+    experiment). ``ctx.target`` stays ``None`` and per-iteration
+    ``error`` is ``NaN``; ``residual_norm = ||rhs - S y||`` is the
+    natural convergence diagnostic and is recorded on every row.
+
+    This is exactly equivalent to::
+
+        from frameflow.pipeline import (
+            CoefficientEntrypointStep, frame_algorithm_steps, run,
+        )
+        steps = frame_algorithm_steps(
+            CoefficientEntrypointStep(
+                "entrypoint", coefficients=coefficients, activation=activation,
+            ),
+            num_iters, alpha=alpha,
+        )
+        ctx = make_context(frame, y0=y0)
+        run(ctx, steps)
+    """
+    entry = CoefficientEntrypointStep(
+        entrypoint_name, coefficients=coefficients, activation=activation
+    )
+    return _run_frame_algorithm(frame, entry, num_iters, alpha=alpha, y0=y0)
+
+
+def frame_algorithm_on_vector_and_coefficients(
+    frame: Frame,
+    vector: npt.NDArray[np.floating[Any]],
+    coefficients: npt.NDArray[np.floating[Any]],
+    num_iters: int = 20,
+    *,
+    activation: CoefficientTransform | None = None,
+    alpha: float | str | None = None,
+    y0: npt.NDArray[np.floating[Any]] | None = None,
+    entrypoint_name: str = "entrypoint",
+) -> RunResult:
+    """Run the frame algorithm seeded from coefficients while tracking error against a known vector.
+
+    The natural shape of a **synthetic R&D experiment**: the algorithm
+    iterates on the supplied ``coefficients`` (exactly as in
+    :func:`frame_algorithm_on_coefficients`), but ``ctx.target`` is set
+    to ``vector`` so per-iteration ``error = ||vector - y||`` stays
+    well-defined. ``vector`` is **not** analysed — the coefficients are
+    independent of it.
+
+    Typical use cases:
+
+    - Noise studies: ``coefficients = T* vector + noise``.
+    - Model-mismatch experiments: synthesise coefficients from a
+      different frame and reconstruct against this one.
+    - Replay from disk: load measurement coefficients alongside the
+      known ground truth.
+
+    This is exactly equivalent to::
+
+        from frameflow.pipeline import (
+            VectorAndCoefficientEntrypointStep, frame_algorithm_steps, run,
+        )
+        steps = frame_algorithm_steps(
+            VectorAndCoefficientEntrypointStep(
+                "entrypoint", vector=vector, coefficients=coefficients,
+                activation=activation,
+            ),
+            num_iters, alpha=alpha,
+        )
+        ctx = make_context(frame, y0=y0)
+        run(ctx, steps)
+    """
+    entry = VectorAndCoefficientEntrypointStep(
+        entrypoint_name,
+        vector=vector,
+        coefficients=coefficients,
+        activation=activation,
+    )
+    return _run_frame_algorithm(frame, entry, num_iters, alpha=alpha, y0=y0)
 
 
 def frame_algorithm(
     frame: Frame,
-    target: npt.NDArray[np.floating[Any]],
-    num_iters: int,
+    input_array: npt.NDArray[np.floating[Any]],
+    num_iters: int = 20,
     *,
     activation: CoefficientTransform | None = None,
     alpha: float | str | None = None,
+    y0: npt.NDArray[np.floating[Any]] | None = None,
+    entrypoint_name: str = "entrypoint",
 ) -> RunResult:
-    """Run the standard frame algorithm and return a structured result.
+    """Run the frame algorithm; dispatches by input shape.
 
-    This is exactly equivalent to::
+    Convenience wrapper that picks between
+    :func:`frame_algorithm_on_vector` and
+    :func:`frame_algorithm_on_coefficients` based on the leading
+    dimension of ``input_array``:
 
-        from frameflow import make_context
-        from frameflow.pipeline import frame_algorithm_steps, run
+    - ``input_array.shape[0] == frame.vector_space_dim`` -> vector path.
+    - ``input_array.shape[0] == frame.number_of_frame_vectors`` ->
+      coefficients path.
 
-        steps = frame_algorithm_steps(num_iters, activation=activation, alpha=alpha)
-        ctx = make_context(frame, target)
-        run(ctx, steps)
-
-    Use the explicit form when you want to splice extra steps, change
-    ``y0``, re-run on a single context, or inspect ``ctx`` directly.
-
-    The same gradient step is often called the **Landweber iteration**
-    in inverse-problems literature.
+    Raises :class:`ValueError` when the length is ambiguous (square
+    frames with ``n == m``) or matches neither dimension. Call the
+    explicit named function in those cases. To pass **both** a known
+    target and pre-measured coefficients (a synthetic-experiment shape),
+    call :func:`frame_algorithm_on_vector_and_coefficients` directly.
     """
-    steps = frame_algorithm_steps(num_iters, activation=activation, alpha=alpha)
-    ctx = make_context(frame, target)
-    _run_pipeline(ctx, steps)
-    return _to_result(ctx)
+    arr = np.asarray(input_array)
+    if arr.ndim == 0:
+        raise ValueError("frame_algorithm input must be a vector, got 0-D")
+    length = int(arr.shape[0])
+    n = frame.vector_space_dim
+    m = frame.number_of_frame_vectors
+    if n == m:
+        raise ValueError(
+            f"frame is square (n == m == {n}); cannot dispatch frame_algorithm "
+            "by shape. Use frame_algorithm_on_vector or "
+            "frame_algorithm_on_coefficients explicitly."
+        )
+    if length == n:
+        return frame_algorithm_on_vector(
+            frame,
+            arr,
+            num_iters,
+            activation=activation,
+            alpha=alpha,
+            y0=y0,
+            entrypoint_name=entrypoint_name,
+        )
+    if length == m:
+        return frame_algorithm_on_coefficients(
+            frame,
+            arr,
+            num_iters,
+            activation=activation,
+            alpha=alpha,
+            y0=y0,
+            entrypoint_name=entrypoint_name,
+        )
+    raise ValueError(
+        f"input_array length {length} matches neither frame.vector_space_dim={n} "
+        f"nor frame.number_of_frame_vectors={m}; "
+        "use frame_algorithm_on_vector or frame_algorithm_on_coefficients explicitly."
+    )
 
 
 def get_errors(
@@ -212,6 +418,7 @@ def plot_recovery_stems(
     stem_quantity:
         ``"signal"`` for signal-space stems or
         ``"analysis_coefficients"`` for coefficient-space stems.
+        Signal-space stems require ``result["target"]`` to be non-None.
     backend:
         ``"matplotlib"`` or ``"bokeh"``.
     animation_seconds:
@@ -219,7 +426,9 @@ def plot_recovery_stems(
     show_rhs_stems:
         Whether to show the static activated-RHS reference stem.
     show_error_panel:
-        Whether to include the growing-error panel beside the stem panel.
+        Whether to include the growing-error panel beside the stem
+        panel. When ``result["target"]`` is ``None`` the panel switches
+        automatically to the algorithm-side residual norm.
     figure_config:
         Extra keyword arguments forwarded to
         :class:`~frameflow.viz.RecoveryStemFigureConfig`.
@@ -265,11 +474,28 @@ def plot_error_trace(
     customising (e.g. setting a title or annotation) before saving.
 
     The error series is read from ``result['trace'][step_name]`` under
-    the ``"error"`` key.
+    the ``"error"`` key. In the real-world / measurement path the
+    series falls back to ``"residual_norm"`` (since ``"error"`` is
+    ``NaN`` with no ground truth).
     """
     from frameflow import viz
 
-    errors = get_errors(result["trace"], step_name=step_name)
+    rows = result.get("trace", {}).get(step_name, [])
+    if not rows:
+        raise ValueError(f"trace['{step_name}'] is empty; nothing to plot")
+    err_key: str
+    y_label: str
+    title: str
+    sample_err = rows[0].get("error", None)
+    if sample_err is None or (isinstance(sample_err, float) and np.isnan(sample_err)):
+        err_key = "residual_norm"
+        y_label = r"$\|\mathrm{rhs} - S y_k\|$"
+        title = "Residual norm"
+    else:
+        err_key = "error"
+        y_label = r"$\|x - y_k\|$"
+        title = "Reconstruction error"
+    errors = get_errors(result["trace"], step_name=step_name, key=err_key)
     x_values = np.arange(errors.size, dtype=np.float64)
     line = viz.LineGlyph(
         data=viz.StaticVectorData(x=x_values, y=errors.astype(np.float64)),
@@ -278,9 +504,9 @@ def plot_error_trace(
     panel = viz.PanelSpec(
         name="error",
         glyphs=(line,),
-        title="Reconstruction error",
+        title=title,
         x_label="iteration",
-        y_label=r"$\|x - y_k\|$",
+        y_label=y_label,
         legend=None,
         grid=True,
     )
@@ -310,7 +536,7 @@ def plot_coefficients(
     snapshot_index: int = -1,
     backend: str = "matplotlib",
     step_name: str = "frame_algorithm",
-    precompute_step_name: str = "precompute_rhs",
+    entrypoint_step_name: str = "entrypoint",
     figsize: tuple[float, float] = (8.0, 4.0),
     dpi: int = 120,
 ) -> Any:
@@ -318,10 +544,11 @@ def plot_coefficients(
 
     The default ``snapshot_index=-1`` shows the coefficients at the last
     iteration. ``snapshot_index=0`` shows the activated coefficients
-    from the precompute step (i.e. before any algorithm iterations).
+    from the entrypoint step (i.e. before any algorithm iterations).
 
     The reference stem is ``raw_coefficients`` (``T* target`` before any
-    activation), so the figure makes it easy to compare what the
+    activation, or the user-supplied measurement coefficients in the
+    real-world path), so the figure makes it easy to compare what the
     activation removed against what the algorithm recovered.
 
     For complex-valued frames, convert coefficients to real values before
@@ -332,7 +559,7 @@ def plot_coefficients(
     coeff_snapshots, raw_target = viz.recovery_analysis_coefficient_timeseries(
         result["trace"],
         step_name=step_name,
-        precompute_step_name=precompute_step_name,
+        entrypoint_step_name=entrypoint_step_name,
     )
     n_snap = int(coeff_snapshots.shape[0])
     idx = int(snapshot_index) if snapshot_index >= 0 else n_snap + int(snapshot_index)

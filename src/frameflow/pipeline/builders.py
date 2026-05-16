@@ -4,28 +4,45 @@ from __future__ import annotations
 
 from frameflow.pipeline.algorithms import FrameAlgorithmStep
 from frameflow.pipeline.combinators import RepeatedStep
-from frameflow.pipeline.protocols import CoefficientTransform, Step
-from frameflow.pipeline.steps import PrecomputeRhsStep
+from frameflow.pipeline.entrypoints import EntrypointStep
+from frameflow.pipeline.protocols import Step
 
 __all__ = ["frame_algorithm_steps"]
 
 
 def frame_algorithm_steps(
+    entrypoint: EntrypointStep,
     num_iters: int,
     *,
-    activation: CoefficientTransform | None = None,
     alpha: float | str | None = None,
-    precompute_name: str = "precompute_rhs",
     update_name: str = "frame_algorithm",
 ) -> list[Step]:
-    """Steps that implement the standard frame algorithm.
+    """Build a steps list for the standard frame algorithm.
 
-    Equivalent to the precompute-RHS step followed by ``num_iters``
-    :class:`FrameAlgorithmStep` updates. The returned list can be
-    spliced (e.g. ``steps[1:1] = [my_step]``) before passing to
-    :func:`frameflow.pipeline.run`.
+    Pairs a user-constructed ``entrypoint`` (see
+    :class:`frameflow.pipeline.entrypoints.VectorEntrypointStep` and
+    :class:`frameflow.pipeline.entrypoints.CoefficientEntrypointStep`)
+    with ``num_iters`` repetitions of
+    :class:`~frameflow.pipeline.algorithms.FrameAlgorithmStep`. The
+    returned list can be spliced (e.g. ``steps[1:1] = [my_step]``)
+    before passing to :func:`frameflow.pipeline.run`.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import frameflow as ff
+    >>> from frameflow.pipeline import (
+    ...     VectorEntrypointStep, frame_algorithm_steps, run,
+    ... )
+    >>> rng = np.random.default_rng(0)
+    >>> frame = ff.RandomFrame(4, 9, rng=rng)
+    >>> x = rng.standard_normal((4, 1))
+    >>> entry = VectorEntrypointStep("entrypoint", vector=x)
+    >>> steps = frame_algorithm_steps(entry, 5)
+    >>> isinstance(steps[0], VectorEntrypointStep)
+    True
     """
     return [
-        PrecomputeRhsStep(precompute_name, activation=activation),
+        entrypoint,
         RepeatedStep(FrameAlgorithmStep(update_name, alpha=alpha), num_iters),
     ]

@@ -15,11 +15,16 @@ from frameflow.pipeline.combinators import (
     function_step,
 )
 from frameflow.pipeline.context import MutationLogEntry, ReconstructionContext
+from frameflow.pipeline.entrypoints import (
+    CoefficientEntrypointStep,
+    EntrypointStep,
+    VectorAndCoefficientEntrypointStep,
+    VectorEntrypointStep,
+)
 from frameflow.pipeline.protocols import CoefficientTransform, Step, VectorTransform
 from frameflow.pipeline.runner import run
 from frameflow.pipeline.steps import (
     AnalysisStep,
-    PrecomputeRhsStep,
     SynthesisStep,
     VectorMapStep,
 )
@@ -27,17 +32,20 @@ from frameflow.pipeline.steps import (
 __all__ = [
     "AnalysisStep",
     "ChebyshevStep",
+    "CoefficientEntrypointStep",
     "CoefficientTransform",
     "ConjugateGradientStep",
+    "EntrypointStep",
     "FrameAlgorithmStep",
     "FunctionStep",
     "MutationLogEntry",
-    "PrecomputeRhsStep",
     "ReconstructionContext",
     "RepeatedStep",
     "Sequential",
     "Step",
     "SynthesisStep",
+    "VectorAndCoefficientEntrypointStep",
+    "VectorEntrypointStep",
     "VectorMapStep",
     "VectorTransform",
     "frame_algorithm_steps",

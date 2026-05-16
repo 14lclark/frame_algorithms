@@ -9,6 +9,57 @@ Self-contained recipes for tasks that come up over and over. Each one is
 runnable as-is (just paste it after `import numpy as np`) and points at the
 relevant deeper docs.
 
+## Reconstruct from frame coefficients alone
+
+The real-world recovery path: hand the algorithm the measurements and let
+it work without a target. `error` is `NaN` in this case; use `residual_norm`
+to track convergence.
+
+```python
+import numpy as np
+import frameflow as ff
+
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(8, 24, is_unit=True, rng=rng)
+
+# Pretend these arrived from a sensor; here we synthesise them.
+x_truth = ff.random_unit_vector(8, rng=rng)
+c = frame.analysis(x_truth)
+
+out = ff.frame_algorithm(frame, c, num_iters=20)  # dispatches by length(c)
+assert out["target"] is None
+residuals = [row["residual_norm"] for row in out["trace"]["frame_algorithm"]]
+print("final residual:", residuals[-1])
+```
+
+Use `ff.frame_algorithm_on_coefficients(frame, c, num_iters=20)` if you
+prefer the explicit name (or if your frame is square and the polymorphic
+dispatch is ambiguous).
+
+## Synthetic experiment: noisy coefficients with a known ground truth
+
+You compute (or perturb) the coefficients yourself but still want
+per-iteration `error` tracked against the known signal. Pass both:
+
+```python
+import numpy as np
+import frameflow as ff
+
+rng = np.random.default_rng(0)
+frame = ff.RandomFrame(8, 24, is_unit=True, rng=rng)
+x = ff.random_unit_vector(8, rng=rng)
+c = frame.analysis(x) + 0.02 * rng.standard_normal((24, 1))   # additive noise
+
+out = ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, num_iters=20)
+errors = [row["error"] for row in out["trace"]["frame_algorithm"]]
+```
+
+The algorithm iterates on `c` (not on `T* x`), so a non-zero noise floor
+shows up as a non-zero final `error` — exactly what you want for a
+noise study.
+
+See {doc}`getting-started` for the contrast with the target / R&D path.
+
 ## Run an experiment with a single seed sweep
 
 ```python
@@ -32,25 +83,22 @@ See {doc}`pipeline-and-context` for how the trace is structured.
 
 ```python
 import frameflow as ff
-from frameflow.pipeline import frame_algorithm_steps
-from frameflow.pipeline import VectorMapStep
+from frameflow.pipeline import (
+    FrameAlgorithmStep, VectorEntrypointStep, VectorMapStep,
+)
 
 def project_unit(vec):
     """Normalise an estimate back to the unit sphere; return (vec, meta)."""
     n = np.linalg.norm(vec)
     return (vec / n if n > 0 else vec), {"norm_before": float(n)}
 
-steps = frame_algorithm_steps(20, alpha=None)
-# Project after every standard-frame update by interleaving:
 projection = VectorMapStep("project_unit", vector_field="estimate", transform=project_unit)
-steps = frame_algorithm_steps(1, alpha=None)[:1] + [
-    s for _ in range(20) for s in [
-        frame_algorithm_steps(1, alpha=None)[1].inner,  # the unwrapped update step
-        projection,
-    ]
-]
+update = FrameAlgorithmStep("frame_algorithm", alpha=None)
+steps = [VectorEntrypointStep("entrypoint", vector=x)]
+for _ in range(20):
+    steps.extend([update, projection])
 
-out = ff.reconstruct(frame, x, steps)
+out = ff.reconstruct(frame, steps)
 ```
 
 See {doc}`pipeline-and-context` for `Sequential` and `RepeatedStep` —
@@ -62,7 +110,7 @@ For quick experiments you don't want to write a class for:
 
 ```python
 import frameflow as ff
-from frameflow.pipeline import frame_algorithm_steps
+from frameflow.pipeline import VectorEntrypointStep, frame_algorithm_steps
 
 def warm_start(ctx):
     ctx.estimate = 0.5 * ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
@@ -70,9 +118,10 @@ def warm_start(ctx):
     return ctx
 warm_start.name = "warm_start"
 
-steps = frame_algorithm_steps(20, alpha=None)
-steps.insert(1, warm_start)         # right after precompute_rhs
-out = ff.reconstruct(frame, x, steps)
+entrypoint = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entrypoint, 20, alpha=None)
+steps.insert(1, warm_start)         # right after the entrypoint
+out = ff.reconstruct(frame, steps)
 ```
 
 Any callable with a `name` attribute and `(ctx) -> ctx` signature is a

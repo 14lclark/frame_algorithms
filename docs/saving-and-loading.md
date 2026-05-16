@@ -66,7 +66,8 @@ composable API returns). Both surfaces produce the same on-disk format.
   - Always present.
 * - `target`
   - `result["target"]` / `ctx.target`
-  - Always present.
+  - **Omitted** when the run came from the real-world / measurement
+    path (target was `None`).
 * - `rhs`
   - `extras["rhs"]`
   - Optional; written only if it's an ndarray.
@@ -77,6 +78,10 @@ composable API returns). Both surfaces produce the same on-disk format.
   - `extras["last_synthesis"]`
   - Optional; same condition.
 ```
+
+When a run is loaded that was saved without a target, `loaded["target"]`
+comes back as `None`. Anything downstream that wants a target should
+check for `None` first.
 
 Anything else in `extras` that **is** an ndarray is **not** written by
 default — only the three well-known keys above. Custom keys carrying arrays

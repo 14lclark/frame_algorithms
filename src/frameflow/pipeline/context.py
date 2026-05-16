@@ -34,13 +34,21 @@ class MutationLogEntry(TypedDict):
 class ReconstructionContext:
     """Mutable state for one run.
 
-    - ``target``, ``estimate``, ``coefficients`` — **current** rolling state
-      (each step may overwrite these). They are *not* a history.
+    - ``target`` — the **ground-truth signal** in the R&D / testing path,
+      and ``None`` in the real-world path where only measurement
+      coefficients are known. When ``None`` the per-iteration ``error``
+      diagnostic is recorded as ``NaN``; the algorithm-side
+      ``residual_norm`` (``||rhs - S y||``) is always recorded and is
+      the natural convergence metric.
+    - ``estimate``, ``coefficients`` — current rolling state, overwritten
+      by steps. They are *not* a history.
     - ``trace`` — **append-only** log: each ``record()`` call pushes a new
       dict onto ``trace[step_name]``. Payload values should be copies so
       later overwrites on ``ctx`` do not mutate past trace entries.
-    - ``extras`` — scratch space (e.g. fixed RHS ``rhs`` for iterative
-      schemes); keys may be overwritten when a step refreshes them.
+    - ``extras`` — scratch space; ``rhs`` / ``rhs_coefficients`` are
+      populated by the first step of every pipeline (an
+      :class:`~frameflow.pipeline.entrypoints.EntrypointStep` instance,
+      such as ``VectorEntrypointStep`` or ``CoefficientEntrypointStep``).
     - ``mutation_log`` — autotrace audit for assigns / in-place mutations
       on the tracked fields.
     - ``pipeline_mutation_log_start`` — index into ``mutation_log``
@@ -57,7 +65,7 @@ class ReconstructionContext:
     )
 
     frame: Frame
-    target: npt.NDArray[np.floating[Any]]
+    target: npt.NDArray[np.floating[Any]] | None
     estimate: npt.NDArray[np.floating[Any]]
     trace: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     coefficients: npt.NDArray[np.floating[Any]] | None = None

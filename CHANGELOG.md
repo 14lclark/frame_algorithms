@@ -3,6 +3,75 @@
 All notable changes to **frameflow** are documented here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Highlights
+
+- **Pipeline seeding is now an explicit `EntrypointStep`.** Every
+  reconstruction pipeline must start with an instance of
+  {class}`frameflow.pipeline.entrypoints.EntrypointStep`; the runner
+  rejects pipelines that don't. Three built-in subclasses cover the
+  common cases:
+  - {class}`VectorEntrypointStep` — seed from a known signal-space
+    vector (the R&D / testing path; sets `ctx.target`, records
+    `error = ||x - y||` per iteration).
+  - {class}`CoefficientEntrypointStep` — seed from pre-measured frame
+    coefficients (the real-world / measurement path; leaves
+    `ctx.target = None`, records `residual_norm = ||rhs - S y||` as the
+    convergence diagnostic).
+  - {class}`VectorAndCoefficientEntrypointStep` — seed from both a
+    target *and* coefficients (the synthetic-experiment path; the
+    algorithm iterates on the supplied coefficients, and `error` stays
+    well-defined because the target is recorded). Useful for noise
+    studies, model-mismatch experiments, and replay from disk.
+  All three subclasses emit the same trace-row schema, so downstream
+  steps and visualisation code stay agnostic to the chosen path.
+- **Three named entrypoints in the facade.**
+  `ff.frame_algorithm_on_vector(frame, x, …)`,
+  `ff.frame_algorithm_on_coefficients(frame, c, …)`, and
+  `ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, …)`. The
+  existing `ff.frame_algorithm(frame, input, …)` dispatches between the
+  first two based on the leading dimension of `input` (raises
+  `ValueError` for ambiguous square frames or mismatched shapes — use
+  the named variants in those cases). The
+  `frame_algorithm_on_vector_and_coefficients` shape is only reachable
+  through its named function (since both inputs are required).
+- **`PrecomputeRhsStep` is gone.** Its job — building the RHS — is now
+  always done by an `EntrypointStep`. `frame_algorithm_steps` takes a
+  pre-built entrypoint as its first argument:
+  ```python
+  frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), 20)
+  ```
+- **`make_context` is minimal.** It just builds a context with
+  `target=None` and `estimate=y0` (or zeros). All input data flows
+  through the entrypoint step.
+- **Trace step name.** The first row in the trace is now
+  `trace["entrypoint"][0]` (was `trace["precompute_rhs"][0]`). The viz
+  config knob is renamed to `entrypoint_step_name`.
+
+### Migration from earlier 0.2.x
+
+```text
+# Old facade -> new facade (polymorphic dispatch)
+ff.frame_algorithm(frame, x, num_iters=20)             # unchanged for vector input
+ff.frame_algorithm(frame, coefficients=c, ...)         # -> ff.frame_algorithm(frame, c, ...)
+                                                       # (or ff.frame_algorithm_on_coefficients)
+
+# Old pipeline -> new pipeline
+PrecomputeRhsStep("…", activation=…)
+   -> VectorEntrypointStep("entrypoint", vector=x, activation=…)
+      or CoefficientEntrypointStep("entrypoint", coefficients=c, activation=…)
+frame_algorithm_steps(num_iters=20)
+   -> frame_algorithm_steps(VectorEntrypointStep("entrypoint", vector=x), num_iters=20)
+
+# Old trace key -> new trace key
+out["trace"]["precompute_rhs"][0]   ->   out["trace"]["entrypoint"][0]
+
+# Old viz config knob -> new viz config knob
+RecoveryStemFigureConfig(precompute_step_name="precompute_rhs")
+   -> RecoveryStemFigureConfig(entrypoint_step_name="entrypoint")
+```
+
 ## [0.2.0] — 2026-05-15
 
 This release is a **major architectural refactor**. The library is now split
@@ -60,7 +129,7 @@ simple.get_errors                 →  ff.get_errors
 simple.function_step              →  pipeline.function_step (also re-exported as ff.function_step)
 standard_frame_steps              →  frame_algorithm_steps
 StandardFrameUpdateStep           →  FrameAlgorithmStep
-PrecomputeRhsFromTargetStep       →  PrecomputeRhsStep
+PrecomputeRhsFromTargetStep       →  PrecomputeRhsStep (removed in next release; see Unreleased)
 run_pipeline                      →  pipeline.run (also re-exported as ff.run)
 
 # Trace key rename

@@ -20,7 +20,7 @@ flowchart LR
     end
 
     subgraph Steps[2. run an ordered list of Step objects]
-        S1[PrecomputeRhsStep]
+        S1[EntrypointStep]
         S2[FrameAlgorithmStep xN]
         S3[your custom steps]
         S1 --> S2 --> S3
@@ -41,11 +41,14 @@ flowchart LR
 The contract is small:
 
 1. Build a {class}`~frameflow.pipeline.context.ReconstructionContext` with
-   the frame, target, and an initial estimate (use
-   {func}`frameflow.reconstruct.make_context` for the common case).
+   the frame and an initial estimate (use
+   {func}`frameflow.reconstruct.make_context` for the common case). The
+   ground truth (if any) and the algorithm's RHS are populated **by the
+   first step**, an {class}`~frameflow.pipeline.entrypoints.EntrypointStep`.
 2. Pass the context plus a list of {class}`~frameflow.pipeline.protocols.Step`
-   callables to {func}`frameflow.pipeline.run`. Each step receives the
-   context and returns it (typically the same object after mutation).
+   callables to {func}`frameflow.pipeline.run`. The first step **must**
+   be an `EntrypointStep`; every subsequent step receives the context and
+   returns it (typically the same object after mutation).
 3. Read the **rolling state** (`ctx.estimate`, `ctx.coefficients`) for the
    final answer, the **`trace`** for step-level history, and the
    **`mutation_log`** for field-level diff history. The
@@ -161,19 +164,56 @@ Anything matching this protocol is a step. Equivalents:
 The built-ins in {mod}`frameflow.pipeline` cover the common patterns. Each
 is exposed with autodocs on its own page — links below.
 
-### `PrecomputeRhsStep`
+### `EntrypointStep` (and built-in subclasses)
 
 ```{eval-rst}
-.. autoclass:: frameflow.pipeline.steps.PrecomputeRhsStep
+.. autoclass:: frameflow.pipeline.entrypoints.EntrypointStep
+   :noindex:
+   :members: __call__
+
+.. autoclass:: frameflow.pipeline.entrypoints.VectorEntrypointStep
+   :noindex:
+   :members: __call__
+
+.. autoclass:: frameflow.pipeline.entrypoints.CoefficientEntrypointStep
+   :noindex:
+   :members: __call__
+
+.. autoclass:: frameflow.pipeline.entrypoints.VectorAndCoefficientEntrypointStep
    :noindex:
    :members: __call__
 ```
 
-Builds the fixed RHS `rhs = S(f(T* x))` once and stashes it in `ctx.extras`.
-This is the only step that observes the activation `f`.
+Every pipeline starts with an `EntrypointStep`: the
+{func}`frameflow.pipeline.run` runner enforces this. The entrypoint
+decides where the algorithm's fixed RHS comes from and whether a
+ground-truth target is known:
 
-**Trace row keys:** `target`, `rhs`, `rhs_coefficients`, `raw_coefficients`,
-`activation_metadata`.
+- **R&D / testing path** —
+  {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` takes a
+  known signal `vector` (length `n`) and an optional `activation`. It
+  sets `ctx.target = vector`, computes `raw = T* vector`, applies the
+  activation to obtain `rhs_coefficients`, and synthesises to get `rhs`.
+- **Real-world / measurement path** —
+  {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`
+  takes pre-measured `coefficients` (length `m`) and an optional
+  `activation`. It leaves `ctx.target = None` (no ground truth known)
+  and synthesises the (optionally activated) coefficients into `rhs`.
+- **Synthetic-experiment path** —
+  {class}`~frameflow.pipeline.entrypoints.VectorAndCoefficientEntrypointStep`
+  takes both a `vector` and `coefficients`. The algorithm iterates on
+  the supplied `coefficients` (exactly as in the measurement path), but
+  `ctx.target = vector` so per-iteration `error` stays well-defined.
+  Useful for noise studies, model-mismatch experiments, and replay from
+  disk.
+
+All three subclasses record a row with the same schema, so downstream
+steps and visualisation code never need to know which one was used. To
+implement a custom seeding strategy (warm-starting from a saved run,
+loading from disk, …), subclass `EntrypointStep` directly.
+
+**Trace row keys:** `target` (may be `None`), `rhs`, `rhs_coefficients`,
+`raw_coefficients`, `activation_metadata`.
 
 ### `FrameAlgorithmStep`
 
@@ -187,8 +227,14 @@ One iteration of `y = y + alpha (rhs - S T* y)`. Accepts `alpha` as a float,
 the string `"A"` or `"B"` (to use `1/A` or `1/B`), or `None` (default:
 `2/(A+B)`).
 
+The step always records `residual_norm = ||rhs - S y||` (the
+algorithm-side convergence diagnostic, independent of the target). The
+`error = ||target - y||` field is recorded as a `float` when
+`ctx.target` is set, and as `NaN` in the real-world / measurement path
+where no ground truth is known.
+
 **Trace row keys:** `estimate_before`, `analysis_coefficients`, `Sy`,
-`residual`, `rhs`, `estimate`, `alpha`, `error`.
+`residual`, `rhs`, `estimate`, `alpha`, `error`, `residual_norm`.
 
 ### `AnalysisStep`
 
@@ -267,7 +313,7 @@ preserved by the saving layer:
   - Set by
   - Meaning
 * - `rhs`
-  - `PrecomputeRhsStep`
+  - `EntrypointStep` (`VectorEntrypointStep` / `CoefficientEntrypointStep` / …)
   - Fixed RHS in signal space.
 * - `rhs_coefficients`
   - same
@@ -277,7 +323,7 @@ preserved by the saving layer:
   - Cached synthesis output.
 ```
 
-{func}`frameflow.io.save_run` serialises these three keys directly into the
+{func}`frameflow.io.save_run` serialises these keys directly into the
 `.npz`. Custom keys with array values are kept *in memory* but not written
 to the `.npz` by default — see {doc}`saving-and-loading`.
 
@@ -294,26 +340,34 @@ is to use boolean masks (`*_indices`) for which coefficients were affected.
 Use `{}` if you have nothing to record.
 ```
 
-Activations are applied **once**, in `PrecomputeRhsStep`, to build `rhs`
-from the target. The frame-algorithm **updates** themselves stay linear.
-A full tour of built-ins + how to write your own is in
-{doc}`activation-functions`.
+Activations are applied **once**, in the entrypoint (typically a
+{class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep`), to build
+`rhs` from the raw coefficients. The frame-algorithm **updates**
+themselves stay linear. A full tour of built-ins + how to write your own
+is in {doc}`activation-functions`.
 
 ## Step factories: `frame_algorithm_steps`
 
-{func}`frameflow.pipeline.frame_algorithm_steps` returns a `list[Step]` for
-the canonical recipe. Splice your own steps in:
+{func}`frameflow.pipeline.frame_algorithm_steps` returns a `list[Step]`
+for the canonical recipe given a pre-constructed entrypoint. Splice your
+own steps in:
 
 ```python
-from frameflow.pipeline import frame_algorithm_steps
+from frameflow.pipeline import (
+    VectorEntrypointStep, frame_algorithm_steps,
+)
 from frameflow import reconstruct
 
-steps = frame_algorithm_steps(num_iters=20, alpha=None)
+entry = VectorEntrypointStep("entrypoint", vector=x)
+steps = frame_algorithm_steps(entry, num_iters=20, alpha=None)
 steps.insert(1, my_warm_start_step)
-out = reconstruct(frame, x, steps)
+out = reconstruct(frame, steps)
 ```
 
-This is the idiomatic way to mix custom logic with the built-in iteration.
+This is the idiomatic way to mix custom logic with the built-in
+iteration. Swap `VectorEntrypointStep` for `CoefficientEntrypointStep`
+to seed the pipeline from pre-measured coefficients instead of a known
+signal.
 
 ## A minimal end-to-end example
 
@@ -322,17 +376,21 @@ import numpy as np
 import frameflow as ff
 from frameflow.linalg import as_column
 from frameflow.pipeline import (
-    ReconstructionContext, frame_algorithm_steps, run,
+    VectorEntrypointStep, frame_algorithm_steps, run,
 )
 
 rng = np.random.default_rng(0)
 frame = ff.RandomFrame(4, 10, is_unit=True, rng=rng)
 target = as_column(rng.standard_normal((4, 1)))
 
-ctx = ReconstructionContext(
-    frame=frame, target=target, estimate=np.zeros_like(target),
+ctx = ff.make_context(frame)
+run(
+    ctx,
+    frame_algorithm_steps(
+        VectorEntrypointStep("entrypoint", vector=target),
+        5, alpha=None,
+    ),
 )
-run(ctx, frame_algorithm_steps(5, alpha=None))
 
 assert "frame_algorithm" in ctx.trace
 assert len(ctx.trace["frame_algorithm"]) == 5
@@ -346,8 +404,9 @@ import frameflow as ff
 out = ff.frame_algorithm(frame, target, num_iters=5)
 ```
 
-`frame_algorithm` is a one-liner over the composable API; the full source is
-roughly 30 lines.
+`frame_algorithm` is a thin wrapper around
+`frame_algorithm_on_vector` / `frame_algorithm_on_coefficients`, both of
+which build the steps list above with the appropriate entrypoint.
 
 ## When to drop down to the composable API
 
