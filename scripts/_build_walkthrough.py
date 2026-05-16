@@ -40,7 +40,7 @@ state from a previous run.
 1. **Setup** — imports and a random frame.
 2. **First reconstruction** — ``ff.frame_algorithm`` + the result dict.
 3. **Inspecting the trace** — per-iteration payloads.
-4. **Coefficients-as-input** — the real-world / measurement path.
+4. **Coefficients-as-input** — the coefficient-data path.
 5. **Frame metrics** — coherence, spark, the Welch bound, and the cache.
 6. **The canonical dual** — exact reconstruction + the involution invariant.
 7. **Visualizing** — high-level wrappers and `viz` deep dive.
@@ -102,10 +102,13 @@ print(f"target shape: {x.shape}, ||x|| = {float(np.linalg.norm(x)):.4f}")
     (
         "markdown",
         """
-A random frame's bounds concentrate around the identity for large
-redundancy: with `m / n = 3`, `B / A` is typically `1.5–2.5` (yours will vary
-with the seed). For Parseval frames `B / A = 1` and the frame algorithm
-converges in one iteration.
+For a Gaussian random frame the singular values of $T/\\sqrt{n}$
+concentrate near the Marchenko–Pastur edges
+$1 \\pm \\sqrt{n/m}$ (with appropriate scaling for the unit-norm
+rescaling we apply here), so $B/A$ shrinks toward $1$ as the redundancy
+$m/n$ grows; the exact ratio for any one draw is seed-dependent.
+A Parseval frame has $A = B = 1$ and the frame algorithm with $\\alpha = 1$
+converges in a single step.
 """,
     ),
     (
@@ -164,21 +167,26 @@ print(f"contraction:  {errors[-1] / errors[0]:.3e} over {len(errors)} iterations
     (
         "markdown",
         """
-## 4 — Coefficients as input (the real-world path)
+## 4 — Coefficients as input (the coefficient-data path)
 
-In a real recovery problem you do not know the underlying signal — you only
-have its measurements (the frame coefficients, often after a sensor
-activation). The polymorphic ``ff.frame_algorithm`` dispatches by input
-length: a vector of length ``n`` (the ambient dimension) goes through the
-R&D path; a coefficient array of length ``m`` (the number of frame
-vectors) goes through the measurement path. ``ff.frame_algorithm_on_vector``
-and ``ff.frame_algorithm_on_coefficients`` are the explicit named variants.
+In a real reconstruction problem the signal $x$ is unknown and only its
+measurements (the frame coefficients $c$, possibly after a nonlinear
+acquisition stage) are available. The polymorphic
+``ff.frame_algorithm`` dispatches on the length of its input array:
+length-$n$ input is treated as a signal-space vector and routed
+through the known-signal path; length-$m$ input is treated as
+coefficients and routed through the coefficient-data path.
+``ff.frame_algorithm_on_vector`` and
+``ff.frame_algorithm_on_coefficients`` are the explicit named variants
+when the dispatch is ambiguous (square frames) or when you simply want
+to read the call site at a glance.
 
 Internally each entrypoint becomes the first step of the pipeline
-(``VectorEntrypointStep`` or ``CoefficientEntrypointStep``). The measurement
-path leaves ``ctx.target`` as ``None`` and ``error`` as ``NaN``; every
-iteration records ``residual_norm = ||rhs - S y||`` as the natural
-convergence diagnostic when you don't know the ground truth.
+(``VectorEntrypointStep`` or ``CoefficientEntrypointStep``). The
+coefficient-data path leaves ``ctx.target`` as ``None`` and ``error``
+as ``NaN``; every iteration records
+``residual_norm = ||rhs - S y||`` — the algorithm-side convergence
+diagnostic, defined whether or not the ground truth is known.
 """,
     ),
     (
@@ -256,9 +264,13 @@ print(f"frame.spark(max_subset_size=2) = {frame.spark(max_subset_size=2)!r}")
         """
 ## 6 — The canonical dual
 
-The canonical dual frame ``G = {S^{-1} f_i}`` is the textbook recipe for
-exact reconstruction. ``frameflow`` caches it bidirectionally:
-``canonical_dual(canonical_dual(F)) is F``.
+The canonical dual frame $\\widetilde{F} = \\{S^{-1} f_i\\}$ provides
+the closed-form reconstruction
+$x = \\sum_i \\langle x, f_i \\rangle\\, \\widetilde{f_i}$, i.e.
+$x = \\widetilde{T}\\,(T^* x)$. Because the construction is
+involutive, ``frameflow`` caches it bidirectionally:
+``canonical_dual(canonical_dual(F)) is F`` returns the *same* Python
+object.
 """,
     ),
     (
@@ -343,8 +355,9 @@ writing a video / GIF output.
 
 Now we model a **saturating** sensor: every coefficient with magnitude above
 0.45 is clipped. The activation is applied once, inside the
-``VectorEntrypointStep``, so the iteration itself stays linear in
-``estimate``.
+``VectorEntrypointStep``, so the iteration itself stays affine in
+``estimate`` (the same Richardson recursion as before, just with a
+different fixed right-hand side).
 """,
     ),
     (
@@ -419,9 +432,11 @@ print(
         """
 ## 10 — Custom step
 
-Any callable with a ``name`` attribute and a ``(ctx) -> ctx`` signature is a
-``Step``. Here we splice in a one-shot warm start that initialises the
-estimate to ``½ S T* x`` (a crude midpoint) right after the entrypoint.
+Any callable with a ``name`` attribute and a ``(ctx) -> ctx`` signature
+is a ``Step``. Here we splice in a one-shot warm start that initialises
+the estimate to $\\tfrac{1}{2}\\,\\mathrm{rhs} = \\tfrac{1}{2}\\,T c$
+(a crude midpoint between zero and the pseudoinverse solution) right
+after the entrypoint.
 """,
     ),
     (
@@ -430,11 +445,13 @@ estimate to ``½ S T* x`` (a crude midpoint) right after the entrypoint.
 from frameflow.pipeline import VectorEntrypointStep, frame_algorithm_steps
 
 def warm_start(ctx):
+    # 0.5 * T(rhs_coefficients) = 0.5 * rhs, the half-way point between
+    # zero and the (un-iterated) synthesis of the activated coefficients.
     seed = 0.5 * ctx.frame.synthesis(ctx.extras["rhs_coefficients"])
     ctx.estimate = seed
     ctx.record("warm_start",
                estimate=seed.copy(),
-               note="initialised to 0.5 * S(rhs_coefficients)")
+               note="initialised to 0.5 * T(rhs_coefficients) = 0.5 * rhs")
     return ctx
 warm_start.name = "warm_start"
 

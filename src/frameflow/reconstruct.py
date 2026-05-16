@@ -59,8 +59,8 @@ class RunResult(TypedDict):
     """Structured return from :func:`reconstruct` / :func:`frame_algorithm`.
 
     A plain ``dict`` so it round-trips cleanly to JSON / MATLAB / disk.
-    ``target`` is ``None`` in the real-world / measurement path where
-    only frame coefficients are known.
+    ``target`` is ``None`` on the coefficient-data path, where only
+    frame coefficients are known.
     """
 
     estimate: npt.NDArray[np.floating[Any]]
@@ -151,11 +151,11 @@ def frame_algorithm_on_vector(
 ) -> RunResult:
     """Run the frame algorithm seeded from a known signal-space vector.
 
-    This is the R&D / testing path: the ground truth ``vector`` is
-    analysed (``T* vector``), an optional ``activation`` is applied to
-    model a nonlinear measurement, and the synthesised result becomes
-    the algorithm's fixed RHS. Per-iteration ``error = ||x - y||`` is
-    recorded.
+    This is the **known-signal path**: the ground truth ``vector`` is
+    analysed to obtain ``c = T* vector``, an optional ``activation``
+    ``f`` is applied to model a nonlinear acquisition stage, and the
+    synthesised result ``rhs = T f(c)`` becomes the algorithm's fixed
+    right-hand side. Per-iteration ``error = ||x - y||`` is recorded.
 
     This is exactly equivalent to::
 
@@ -169,8 +169,9 @@ def frame_algorithm_on_vector(
         ctx = make_context(frame, y0=y0)
         run(ctx, steps)
 
-    The same gradient iteration is often called the **Landweber
-    iteration** in inverse-problems literature.
+    The Richardson iteration on ``S y = rhs`` driven below is known
+    as the **Landweber iteration** in the inverse-problems literature
+    (applied to the normal equation of the analysis operator).
     """
     entry = VectorEntrypointStep(entrypoint_name, vector=vector, activation=activation)
     return _run_frame_algorithm(frame, entry, num_iters, alpha=alpha, y0=y0)
@@ -188,11 +189,12 @@ def frame_algorithm_on_coefficients(
 ) -> RunResult:
     """Run the frame algorithm seeded from pre-measured frame coefficients.
 
-    This is the real-world / measurement path: only the measurement
+    This is the **coefficient-data path**: only the measured frame
     coefficients are known (e.g. straight from a sensor or a previous
     experiment). ``ctx.target`` stays ``None`` and per-iteration
-    ``error`` is ``NaN``; ``residual_norm = ||rhs - S y||`` is the
-    natural convergence diagnostic and is recorded on every row.
+    ``error`` is ``NaN``; the algorithm-side
+    ``residual_norm = ||rhs - S y||`` is the natural convergence
+    diagnostic and is recorded on every row.
 
     This is exactly equivalent to::
 
@@ -227,12 +229,12 @@ def frame_algorithm_on_vector_and_coefficients(
 ) -> RunResult:
     """Run the frame algorithm seeded from coefficients while tracking error against a known vector.
 
-    The natural shape of a **synthetic R&D experiment**: the algorithm
-    iterates on the supplied ``coefficients`` (exactly as in
+    The natural shape of the **synthetic-experiment path**: the
+    algorithm iterates on the supplied ``coefficients`` (exactly as in
     :func:`frame_algorithm_on_coefficients`), but ``ctx.target`` is set
     to ``vector`` so per-iteration ``error = ||vector - y||`` stays
-    well-defined. ``vector`` is **not** analysed — the coefficients are
-    independent of it.
+    well-defined. ``vector`` is **not** analysed — the coefficients
+    are independent of it.
 
     Typical use cases:
 
@@ -474,9 +476,9 @@ def plot_error_trace(
     customising (e.g. setting a title or annotation) before saving.
 
     The error series is read from ``result['trace'][step_name]`` under
-    the ``"error"`` key. In the real-world / measurement path the
-    series falls back to ``"residual_norm"`` (since ``"error"`` is
-    ``NaN`` with no ground truth).
+    the ``"error"`` key. On the coefficient-data path the series falls
+    back to ``"residual_norm"`` (since ``"error"`` is ``NaN`` with no
+    ground truth).
     """
     from frameflow import viz
 
@@ -547,9 +549,9 @@ def plot_coefficients(
     from the entrypoint step (i.e. before any algorithm iterations).
 
     The reference stem is ``raw_coefficients`` (``T* target`` before any
-    activation, or the user-supplied measurement coefficients in the
-    real-world path), so the figure makes it easy to compare what the
-    activation removed against what the algorithm recovered.
+    activation, or the user-supplied measurement coefficients on the
+    coefficient-data path), so the figure makes it easy to compare what
+    the activation removed against what the algorithm recovered.
 
     For complex-valued frames, convert coefficients to real values before
     plotting (e.g. ``np.abs``).

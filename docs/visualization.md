@@ -179,14 +179,16 @@ recovery-specific knob; pass the defaults
     matching {func}`frameflow.pipeline.frame_algorithm_steps`.
 * - `target`
   - Override the signal-space reference (defaults to `result["target"]`,
-    which may be `None` in the real-world / measurement path).
+    which may be `None` in the coefficient-data path).
 * - `show_rhs_stems`
   - Add a second static stem at `rhs` (signal) or `rhs_coefficients`
     (analysis).
 * - `show_error_panel`
-  - Add a growing-trace panel of `||x - y||` aligned with the stem
+  - Add a growing-trace panel of $\|x - y_k\|$ aligned with the stem
     timeline. When `result["target"]` is `None`, the panel switches
-    automatically to the algorithm-side `||rhs - S y||` (residual norm).
+    automatically to the algorithm-side residual norm
+    $\|\mathrm{rhs} - S y_k\|$, which is defined whether or not the
+    ground truth is known.
 * - `target_label`, `estimate_label`, `rhs_label`
   - Legend labels.
 * - `title`, `figsize`, `dpi`, `show_legend`

@@ -13,10 +13,10 @@ All notable changes to **frameflow** are documented here. Versions follow
   rejects pipelines that don't. Three built-in subclasses cover the
   common cases:
   - {class}`VectorEntrypointStep` — seed from a known signal-space
-    vector (the R&D / testing path; sets `ctx.target`, records
+    vector (the known-signal path; sets `ctx.target`, records
     `error = ||x - y||` per iteration).
   - {class}`CoefficientEntrypointStep` — seed from pre-measured frame
-    coefficients (the real-world / measurement path; leaves
+    coefficients (the coefficient-data path; leaves
     `ctx.target = None`, records `residual_norm = ||rhs - S y||` as the
     convergence diagnostic).
   - {class}`VectorAndCoefficientEntrypointStep` — seed from both a
@@ -143,10 +143,12 @@ random_unit_vector(n, rng=rng)            # new helper, lives in `frameflow.lina
 
 ### Why `frame_algorithm`?
 
-The standard-frame algorithm (`x_{k+1} = x_k + alpha S^{-1} (rhs - S x_k)`
-on the analysis side) is mathematically identical to **Landweber
-iteration** in the inverse-problems literature. Both names are in active
-use across communities. We picked **`frame_algorithm`** as the canonical
+The standard frame algorithm
+(`y_{k+1} = y_k + alpha (rhs - S y_k)`, the Richardson iteration on the
+symmetric positive-definite system `S y = rhs`) is the same recursion
+known in the inverse-problems literature as the **Landweber iteration**
+(applied to the normal equation of `T`). Both names are in active use
+across communities. We picked **`frame_algorithm`** as the canonical
 in-code name because:
 
 1. It avoids overloading the word "Landweber" with a specific frame-theory

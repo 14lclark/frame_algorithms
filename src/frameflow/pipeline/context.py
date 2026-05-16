@@ -34,8 +34,8 @@ class MutationLogEntry(TypedDict):
 class ReconstructionContext:
     """Mutable state for one run.
 
-    - ``target`` — the **ground-truth signal** in the R&D / testing path,
-      and ``None`` in the real-world path where only measurement
+    - ``target`` — the **ground-truth signal** on the known-signal
+      path, and ``None`` on the coefficient-data path where only frame
       coefficients are known. When ``None`` the per-iteration ``error``
       diagnostic is recorded as ``NaN``; the algorithm-side
       ``residual_norm`` (``||rhs - S y||``) is always recorded and is

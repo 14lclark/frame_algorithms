@@ -5,15 +5,16 @@
 :depth: 2
 ```
 
-Self-contained recipes for tasks that come up over and over. Each one is
-runnable as-is (just paste it after `import numpy as np`) and points at the
-relevant deeper docs.
+Self-contained recipes for tasks that come up over and over. Each one
+is runnable as-is (paste it after `import numpy as np`) and points at
+the relevant deeper docs.
 
 ## Reconstruct from frame coefficients alone
 
-The real-world recovery path: hand the algorithm the measurements and let
-it work without a target. `error` is `NaN` in this case; use `residual_norm`
-to track convergence.
+The coefficient-data reconstruction path: hand the algorithm the
+measured frame coefficients and let it run without a ground-truth
+signal. `error` is `NaN` in this case; use the algorithm-side
+`residual_norm = ||rhs - S y||` to track convergence.
 
 ```python
 import numpy as np
@@ -38,7 +39,7 @@ dispatch is ambiguous).
 
 ## Synthetic experiment: noisy coefficients with a known ground truth
 
-You compute (or perturb) the coefficients yourself but still want
+You compute (or perturb) the frame coefficients yourself but still want
 per-iteration `error` tracked against the known signal. Pass both:
 
 ```python
@@ -54,11 +55,12 @@ out = ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, num_iters=20)
 errors = [row["error"] for row in out["trace"]["frame_algorithm"]]
 ```
 
-The algorithm iterates on `c` (not on `T* x`), so a non-zero noise floor
-shows up as a non-zero final `error` — exactly what you want for a
-noise study.
+The algorithm iterates on the supplied `c` (rather than on `T* x`), so
+additive measurement noise propagates straight into the residual and
+shows up as a nonzero final `error` — exactly what you want for a noise
+study.
 
-See {doc}`getting-started` for the contrast with the target / R&D path.
+See {doc}`getting-started` for the contrast with the known-signal path.
 
 ## Run an experiment with a single seed sweep
 
@@ -142,7 +144,7 @@ coeffs = stack_field_from_trace(
 )
 # coeffs.shape == (num_iters, m)
 
-coeff_3_history = coeffs[:, 3]      # value of T*y for the 4th frame vector
+coeff_3_history = coeffs[:, 3]      # <y, phi_4>, the 4th analysis coefficient
 ```
 
 {func}`~frameflow.viz.trace_extract.stack_field_from_trace` does the boring

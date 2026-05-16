@@ -19,13 +19,21 @@ __all__ = [
 
 @dataclass
 class FrameAlgorithmStep:
-    """One frame-algorithm iteration: ``y <- y + alpha * (rhs - S T* y)``.
+    """One step of the standard frame algorithm.
 
-    This is the standard frame algorithm; the same gradient step is often
-    called the **Landweber iteration** in inverse-problems literature.
+    Performs the Richardson update
+    ``y <- y + alpha * (rhs - S y)``
+    on the symmetric positive-definite system ``S y = rhs`` where
+    ``S = T T*`` is the frame operator and ``rhs`` is the fixed
+    right-hand side built once by the entrypoint step
+    (``T c`` for the supplied or computed coefficients ``c``). The same
+    iteration is known as the **Landweber iteration** in the
+    inverse-problems literature.
 
-    ``alpha`` may be a literal float, ``None`` (uses ``2/(A+B)``), or the
-    strings ``"A"`` / ``"B"`` (``1/A`` and ``1/B`` respectively).
+    ``alpha`` may be a literal ``float``, ``None`` (defaults to
+    ``2 / (A + B)``, the choice that minimises the asymptotic
+    contraction factor ``(B - A) / (B + A)``), or the strings ``"A"`` /
+    ``"B"`` (``1 / A`` and ``1 / B`` respectively).
     """
 
     name: str

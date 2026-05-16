@@ -66,8 +66,8 @@ composable API returns). Both surfaces produce the same on-disk format.
   - Always present.
 * - `target`
   - `result["target"]` / `ctx.target`
-  - **Omitted** when the run came from the real-world / measurement
-    path (target was `None`).
+  - **Omitted** when the run came from the coefficient-data path
+    (target was `None`).
 * - `rhs`
   - `extras["rhs"]`
   - Optional; written only if it's an ndarray.

@@ -23,7 +23,7 @@ reading this on the GitHub UI you can click straight through to each guide:
 |-------|----------------|
 | [Getting started](getting-started.md) | Install paths, first run, MATLAB cheat sheet, troubleshooting |
 | [Walkthrough notebook](walkthrough.ipynb) | End-to-end notebook tour |
-| [Frames, analysis, synthesis](frames.md) | Math primer, frame bounds, the standard-frame algorithm |
+| [Frames, analysis, synthesis](frames.md) | Math primer, frame bounds, the standard frame algorithm |
 | [Pipeline and context](pipeline-and-context.md) | `Step`, `ReconstructionContext`, every built-in step |
 | [Activation functions](activation-functions.md) | Saturation / ReLU / gate / band removal and how to write custom ones |
 | [Tracing and mutation log](tracing-and-mutation-log.md) | `trace`, automatic `mutation_log`, `TracingNDArray` |

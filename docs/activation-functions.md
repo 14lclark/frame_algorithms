@@ -5,13 +5,19 @@
 :depth: 2
 ```
 
-`frameflow` lets you model **nonlinear measurements** without changing the
-reconstruction code: any callable matching the
-{data}`~frameflow.pipeline.protocols.CoefficientTransform` signature is a
-valid **activation**, and the built-in
+`frameflow` lets you model a **nonlinear measurement map** on the
+coefficient side without changing the reconstruction code: any callable
+matching the
+{data}`~frameflow.pipeline.protocols.CoefficientTransform` signature is
+a valid **activation**, and the built-in
 {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` /
-{class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep` and
-:func:`frameflow.ff.frame_algorithm` all accept one.
+{class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep` (and
+the {func}`~frameflow.reconstruct.frame_algorithm` facade) all accept
+one. The activation $f$ enters the iteration only through the fixed
+right-hand side $\mathrm{rhs} = T\,f(T^* x)$ that is built once, in
+the entrypoint, so the inner loop stays affine in the estimate; see
+"How activations interact with the iteration" below for the precise
+statement.
 
 ## The contract
 
@@ -179,7 +185,7 @@ pre = out["trace"]["entrypoint"][0]
 pre["raw_coefficients"]      # T* x, before saturation
 pre["rhs_coefficients"]      # f(T* x), after saturation
 pre["activation_metadata"]   # {'saturated_indices': bool mask}
-pre["rhs"]                   # S of the above
+pre["rhs"]                   # T applied to the above
 ```
 
 This makes activations **fully introspectable**: every clipped index is
@@ -193,17 +199,25 @@ coefficients (either from analysing `vector` in
 the user-supplied `coefficients` in
 {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`).
 The {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep` that
-follows is **linear in `estimate`** — it never re-evaluates the
+follows is **affine in `estimate`** — it never re-evaluates the
 nonlinearity. Concretely the loop is:
 
 ```{math}
-\text{rhs} &= S\, f(T^* x) \quad\text{(once, in the entrypoint step)} \\
-y_{k+1} &= y_k + \alpha\,(\text{rhs} - S T^* y_k) \quad\text{(linear)}.
+\mathrm{rhs} &\;=\; T\, f(T^* x)
+\quad\text{(once, in the entrypoint step)} \\
+y_{k+1} &\;=\; y_k + \alpha\,(\mathrm{rhs} - S y_k)
+\quad\text{(Richardson iteration on } S y = \mathrm{rhs}\text{)}.
 ```
 
-If you want the iteration itself to re-apply a nonlinearity (e.g. for a true
-projection-onto-convex-sets scheme), write a custom step rather than smuggling
-it into the activation:
+Because the inner loop is affine in $y$, the convergence analysis of the
+frame algorithm transfers verbatim: $y_k \to S^{-1}\,\mathrm{rhs}$ at
+the optimal rate $(B-A)/(B+A)$ when $\alpha = 2/(A+B)$. Equivalently,
+when the modified coefficient vector is $d$, the limit is the unique
+least-squares solution of $T^* y \approx d$.
+
+If you want the iteration itself to re-apply a nonlinearity (e.g. for a
+genuine projection-onto-convex-sets scheme), write a custom step rather
+than smuggling it into the activation:
 
 ```python
 from functools import partial
@@ -291,7 +305,7 @@ the original measurement stay visible as flat values at the clip level.
 
 ## See also
 
-- {doc}`frames` — analysis / synthesis operators and the standard-frame
-  iteration.
+- {doc}`frames` — analysis / synthesis operators and the standard frame
+  algorithm.
 - {doc}`pipeline-and-context` — `Step`, `Sequential`, custom callables.
 - {mod}`frameflow.activations` — module reference.

@@ -9,12 +9,14 @@ Composable frame reconstruction in Python — small enough to read in an afterno
 flexible enough to splice in your own step.
 ```
 
-**frameflow** is a Python library for **frame-based signal reconstruction**.
+**frameflow** is a Python library for **frame-based signal
+reconstruction** in finite-dimensional real or complex Hilbert spaces.
 It gives you:
 
-- A {class}`~frameflow.frame.Frame` abstraction (analysis $T^*$ and synthesis
-  $S$ operators, frame bounds, eager + lazy metrics, several constructors).
-  Supports both real and complex frames as first-class.
+- A {class}`~frameflow.frame.Frame` abstraction (analysis $T^*$ and
+  synthesis $T$ operators, the frame operator $S = T T^*$, frame bounds
+  computed via SVD, eagerly and lazily cached metrics, several
+  constructors). Real and complex frames are first-class.
 - A **composable pipeline** of {class}`~frameflow.pipeline.protocols.Step`
   objects sharing one mutable
   {class}`~frameflow.pipeline.context.ReconstructionContext`.
@@ -45,8 +47,9 @@ Install with `pip`, run your first reconstruction, peek at the trace.
 :link: frames
 :link-type: doc
 
-Frames, the analysis/synthesis dance, frame bounds, and the frame algorithm —
-with diagrams.
+Frames in finite dimensions, the analysis and synthesis operators,
+frame bounds, and the frame algorithm as Richardson iteration on
+$S y = \mathrm{rhs}$.
 :::
 
 :::{grid-item-card} {octicon}`gear;1em` Build a custom pipeline
@@ -123,10 +126,10 @@ ready-made animated figure.
 ```{mermaid}
 flowchart LR
     A[Frame] -->|analysis T*| B(coefficients)
-    B -->|activation| C(measurements)
-    C -->|synthesis S| D[rhs]
+    B -->|activation f| C(activated coefficients)
+    C -->|synthesis T| D[rhs = T f(T* x)]
     D --> E{FrameAlgorithmStep}
-    E -->|y += α residual| E
+    E -->|y += α rhs - S y| E
     E --> F[estimate]
 
     subgraph ctx[ReconstructionContext]

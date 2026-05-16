@@ -1,16 +1,17 @@
-"""Reconstruction from frame coefficients alone (real-world / measurement path).
+"""Reconstruction from frame coefficients alone (the coefficient-data path).
 
-In a real-world recovery problem you do not know the underlying signal --
-you only have its inner products against the frame vectors (the analysis
-coefficients), possibly through a noisy / clipped / activated channel.
+In a coefficient-data setting you do not know the underlying signal --
+you only have its inner products against the frame vectors (the
+analysis coefficients), possibly through a noisy / clipped / activated
+acquisition stage.
 
-This example shows the **measurement path**: synthesise some coefficients
-yourself (here, from a known ``x`` so we can sanity-check the result),
-then hand them to :func:`ff.frame_algorithm_on_coefficients` (or to the
-polymorphic :func:`ff.frame_algorithm`, which dispatches by input
-length). The algorithm records ``residual_norm = ||rhs - S y||`` per
-iteration instead of the ``error`` diagnostic, which is what you would
-inspect in production where no ground-truth signal exists.
+This example shows the **coefficient-data path**: synthesise some
+coefficients yourself (here, from a known ``x`` so we can sanity-check
+the result), then hand them to :func:`ff.frame_algorithm_on_coefficients`
+(or to the polymorphic :func:`ff.frame_algorithm`, which dispatches by
+input length). The algorithm records ``residual_norm = ||rhs - S y||``
+per iteration instead of the ``error`` diagnostic, which is what you
+would inspect in production where no ground-truth signal exists.
 
 Run from the repo root::
 
@@ -30,8 +31,8 @@ def main() -> None:
     frame = ff.RandomFrame(dimension=dim, num_frame_vecs=m, is_unit=True, rng=rng)
 
     # Compute the measurement coefficients ourselves so we can verify the
-    # reconstruction afterwards. In a real measurement scenario these come
-    # straight from a sensor / a previous experiment / disk.
+    # reconstruction afterwards. In a real coefficient-data scenario these
+    # come straight from a sensor / a previous experiment / disk.
     x_true = ff.random_unit_vector(dim, rng=rng)
     c = frame.analysis(x_true)
 

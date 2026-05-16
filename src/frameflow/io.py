@@ -117,7 +117,7 @@ def load_run(base_path: str | Path) -> LoadedRun:
     """Inverse of :func:`save_run` (reads ``.npz`` + ``.trace.json``).
 
     The returned ``target`` is ``None`` for runs saved from the
-    real-world / measurement path (no ground-truth signal known).
+    coefficient-data path (no ground-truth signal known).
     """
     base = Path(base_path)
     stem = base.with_suffix("") if base.suffix in (".npz", ".json") else base

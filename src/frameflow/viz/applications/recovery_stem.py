@@ -75,10 +75,11 @@ def recovery_error_timeseries(
     """
     ``||target - y||`` aligned with :func:`recovery_estimate_timeseries` output.
 
-    When ``target`` is ``None`` (real-world path, no ground truth) the
-    series is filled with NaN at the same length so the timeline still
-    aligns with the stem timeline; use the ``"residual_norm"`` field on
-    the trace as the convergence diagnostic instead.
+    When ``target`` is ``None`` (coefficient-data path, no ground
+    truth) the series is filled with NaN at the same length so the
+    timeline still aligns with the stem timeline; use the
+    ``"residual_norm"`` field on the trace as the convergence
+    diagnostic instead.
 
     When ``y_steps`` has one more row than the trace step (a leading
     ``estimate_before``), the first error sample is computed from
@@ -152,8 +153,8 @@ def recovery_analysis_coefficient_timeseries(
     1..N are ``analysis_coefficients`` (``T*`` applied to the estimate before
     each update). ``raw_target_coeffs`` is ``raw_coefficients`` from the
     entrypoint row (``T* target`` before activation, or the supplied
-    measurement coefficients in the real-world path), suitable as a
-    reference stem.
+    measurement coefficients on the coefficient-data path), suitable as
+    a reference stem.
     """
     pc_rows = trace.get(entrypoint_step_name)
     sf_rows = trace.get(step_name)

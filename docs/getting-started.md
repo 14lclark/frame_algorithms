@@ -1,10 +1,10 @@
 # Getting started
 
-This page gets you from a fresh checkout (or `pip install`) to a working
-reconstruction with a saved animation in well under five minutes. If you're
-already familiar with frame reconstruction, you can skim down to the
-[60-second example](#a-60-second-example) and follow the cross-references for
-deeper material.
+This page takes you from a fresh checkout (or `pip install`) to a
+working frame-algorithm reconstruction with a saved animation in well
+under five minutes. Readers already familiar with finite frames can
+skim straight to the [60-second example](#a-60-second-example) and
+follow the cross-references for the rest.
 
 ```{contents}
 :local:
@@ -80,50 +80,54 @@ print(f"keys in out: {sorted(out)}")
 
 What just happened:
 
-- {class}`~frameflow.frame.RandomFrame` built a frame of 24 unit-norm Gaussian
-  vectors in $\mathbb{R}^8$ — an overcomplete dictionary.
-- {func}`frameflow.reconstruct.frame_algorithm` is the easy facade for the
-  **standard frame algorithm** (often called the **Landweber iteration**):
-  precompute a fixed `rhs = S(T^* x)` once, then 20 updates of
-  `y ← y + α (rhs - S T^* y)`.
+- {class}`~frameflow.frame.RandomFrame` built a frame of 24 unit-norm
+  Gaussian vectors in $\mathbb{R}^8$ — a redundant frame, with
+  redundancy $m/n = 3$.
+- {func}`frameflow.reconstruct.frame_algorithm` is the easy facade for
+  the **standard frame algorithm**: precompute the right-hand side
+  $\mathrm{rhs} = T (T^* x) = S x$ once, then run 20 Richardson updates
+  $y \leftarrow y + \alpha\,(\mathrm{rhs} - S y)$ on the symmetric
+  positive-definite system $S y = \mathrm{rhs}$. The same iteration is
+  called the **Landweber iteration** in the inverse-problems literature.
 - `out` is a {class}`~frameflow.reconstruct.RunResult` `TypedDict`:
 
   | key | type | meaning |
   |-----|------|---------|
-  | `target` | `(8, 1)` ndarray or `None` | the input `x` as a column vector, or `None` in the measurement path |
+  | `target` | `(8, 1)` ndarray or `None` | the input `x` as a column vector, or `None` in the coefficient-data path |
   | `estimate` | `(8, 1)` ndarray | final iterate |
   | `trace` | `dict[str, list[dict]]` | one list per step name |
   | `extras` | `dict[str, Any]` | `rhs`, `rhs_coefficients`, optional `last_synthesis`, … |
   | `mutation_log` | `list[dict]` | field-level audit; see {doc}`tracing-and-mutation-log` |
 
-## Two input paths: target vs. coefficients
+## Two input paths: signal vs. coefficients
 
-In an R&D / testing setting you know the ground-truth signal and let the
-library compute the measurements for you. In a real recovery scenario
-you only have the measurements — the frame coefficients (typically
-`T* x`, possibly after a sensor activation). Both paths run through the
-same iteration; they differ only in the **entrypoint step** that seeds
-the algorithm's RHS.
+In a known-signal setting (for example, simulation or testing) you know
+the signal $x$ and let the library compute its frame coefficients
+$c = T^* x$ for you. In a coefficient-data setting, you provide the
+measured coefficients — typically $c = T^* x$ as received from a sensor,
+possibly after a nonlinear acquisition stage. Both paths run through the
+same Richardson iteration; they differ only in the **entrypoint step**
+that builds the fixed right-hand side $\mathrm{rhs} = T c$.
 
 `ff.frame_algorithm` dispatches between them automatically based on the
 length of the input array:
 
 ```python
-out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> R&D path
-out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> measurement path
+out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> known-signal path
+out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> coefficient-data path
 ```
 
-For square frames (where `n == m`) the dispatch is ambiguous — call the
-explicit named function instead:
+For a square frame ($n = m$, i.e. a Riesz basis) the dispatch is
+ambiguous — call the explicit named function instead:
 
 ```python
 out = ff.frame_algorithm_on_vector(frame, x, num_iters=20)
 out = ff.frame_algorithm_on_coefficients(frame, c, num_iters=20)
 ```
 
-There's a third built-in for the **synthetic-experiment** shape, where
-you generate (possibly noisy) coefficients yourself but still know the
-ground-truth signal you were measuring:
+A third built-in covers the **synthetic-experiment** shape, where
+you generate (possibly perturbed) coefficients yourself but still know
+the ground-truth signal they were meant to encode:
 
 ```python
 c = frame.analysis(x) + 0.01 * rng.standard_normal((m, 1))   # noisy measurements
@@ -131,13 +135,13 @@ out = ff.frame_algorithm_on_vector_and_coefficients(frame, x, c, num_iters=20)
 ```
 
 The algorithm iterates on the supplied `c` (exactly as in the
-measurement path), but `error = ||x - y||` is recorded per iteration
+coefficient-data path), but `error = ||x - y||` is recorded per iteration
 because the entrypoint also stores `x` as `ctx.target`.
 
-Per-iteration metrics live on the trace either way. With a target, every
-row carries `error = ||x - y||`; without one, `error` is `NaN` and the
-algorithm-side `residual_norm = ||rhs - S y||` is the natural convergence
-diagnostic:
+Per-iteration metrics live on the trace either way. With a target,
+every row carries `error = ||x - y||`; without one, `error` is `NaN`
+and the algorithm-side `residual_norm = ||rhs - S y||` is the natural
+convergence diagnostic (it does not depend on knowing the true signal):
 
 ```python
 residuals = [row["residual_norm"] for row in out_meas["trace"]["frame_algorithm"]]
@@ -162,10 +166,11 @@ run(ctx, steps)
 ```
 
 The runner enforces that the first step of every pipeline is an
-{class}`~frameflow.pipeline.entrypoints.EntrypointStep`. Anything you
-can do with `frame_algorithm` you can also do this way, with the added
-flexibility to splice extra steps in, re-run on a single context, swap
-the algorithm step out, or inspect `ctx` mid-run.
+{class}`~frameflow.pipeline.entrypoints.EntrypointStep`: this is what
+populates `ctx.extras["rhs"]` and (optionally) `ctx.target`. Anything
+you can do with `frame_algorithm` you can also do this way, with the
+added flexibility to splice extra steps in, re-run on a single context,
+swap the algorithm step out, or inspect `ctx` mid-run.
 
 ## Looking at the trace
 
@@ -178,10 +183,10 @@ errors = [row["error"] for row in out["trace"]["frame_algorithm"]]
 last = out["trace"]["frame_algorithm"][-1]
 last["estimate_before"]       # iterate at the start of this step
 last["analysis_coefficients"] # T* y for the current y
-last["residual"]              # rhs - S T* y
+last["residual"]              # rhs - S y, where S = T T*
 last["alpha"]                 # step size (2 / (A+B) by default)
 last["error"]                 # ||target - estimate|| after the step (NaN if no target)
-last["residual_norm"]         # ||rhs - S T* y|| after the step (always recorded)
+last["residual_norm"]         # ||rhs - S y|| after the step (always recorded)
 ```
 
 The trace is the single source of truth for plotting, debugging, and

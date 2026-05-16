@@ -56,14 +56,20 @@ The contract is small:
 
 ```{note}
 **Frame algorithm vs Landweber.** The default iteration here is the
-**standard frame algorithm** in signal space: precompute a fixed
-`rhs = S(f(T* x))`, then iterate `y = y + alpha (rhs - S T* y)`. The same
-gradient step is universally called the **Landweber iteration** in inverse
-problems. The repo uses the name **`frame_algorithm`** for the API
+**standard frame algorithm** of Daubechies, *Ten Lectures on Wavelets*
+§3.2 — equivalently, the Richardson iteration on the symmetric
+positive-definite system $S y = \mathrm{rhs}$ where $S = T T^*$ is the
+frame operator and $\mathrm{rhs} = T\,f(T^* x)$ is built once in the
+entrypoint step:
+$y_{k+1} = y_k + \alpha\,(\mathrm{rhs} - S y_k)$, with
+$\alpha = 2/(A+B)$ by default. The same recursion is called the
+**Landweber iteration** in the inverse-problems literature (Engl, Hanke
+& Neubauer, *Regularization of Inverse Problems*). The repo names it
+**`frame_algorithm`** throughout the API
 ({func}`~frameflow.reconstruct.frame_algorithm`,
 {func}`~frameflow.pipeline.frame_algorithm_steps`,
 {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`) and the
-trace key, treating "Landweber" as a synonym.
+trace key, and uses "Landweber" only as a parenthetical synonym.
 ```
 
 ## `ReconstructionContext`
@@ -85,7 +91,8 @@ In practice you only need to know:
   - Role
   - Mutated by
 * - `frame`
-  - {class}`~frameflow.frame.Frame` (analysis `T*`, synthesis `S`).
+  - {class}`~frameflow.frame.Frame` (analysis `T*`, synthesis `T`,
+    frame operator `S`).
   - Usually fixed for the lifetime of the run.
 * - `target`
   - Column vector $(n, 1)$ — ground truth (for simulation and error reporting).
@@ -189,12 +196,12 @@ Every pipeline starts with an `EntrypointStep`: the
 decides where the algorithm's fixed RHS comes from and whether a
 ground-truth target is known:
 
-- **R&D / testing path** —
+- **Known-signal path** —
   {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` takes a
   known signal `vector` (length `n`) and an optional `activation`. It
   sets `ctx.target = vector`, computes `raw = T* vector`, applies the
   activation to obtain `rhs_coefficients`, and synthesises to get `rhs`.
-- **Real-world / measurement path** —
+- **Coefficient-data path** —
   {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`
   takes pre-measured `coefficients` (length `m`) and an optional
   `activation`. It leaves `ctx.target = None` (no ground truth known)
@@ -202,7 +209,7 @@ ground-truth target is known:
 - **Synthetic-experiment path** —
   {class}`~frameflow.pipeline.entrypoints.VectorAndCoefficientEntrypointStep`
   takes both a `vector` and `coefficients`. The algorithm iterates on
-  the supplied `coefficients` (exactly as in the measurement path), but
+  the supplied `coefficients` (exactly as in the coefficient-data path), but
   `ctx.target = vector` so per-iteration `error` stays well-defined.
   Useful for noise studies, model-mismatch experiments, and replay from
   disk.
@@ -223,15 +230,17 @@ loading from disk, …), subclass `EntrypointStep` directly.
    :members: __call__
 ```
 
-One iteration of `y = y + alpha (rhs - S T* y)`. Accepts `alpha` as a float,
-the string `"A"` or `"B"` (to use `1/A` or `1/B`), or `None` (default:
-`2/(A+B)`).
+One Richardson update on the SPD system $S y = \mathrm{rhs}$:
+`y ← y + alpha * (rhs - S y)`. Accepts `alpha` as a float, the string
+`"A"` or `"B"` (to use `1/A` or `1/B`), or `None` for the default
+$2/(A+B)$ — the choice that minimises the asymptotic contraction factor
+$(B - A)/(B + A)$.
 
-The step always records `residual_norm = ||rhs - S y||` (the
-algorithm-side convergence diagnostic, independent of the target). The
-`error = ||target - y||` field is recorded as a `float` when
-`ctx.target` is set, and as `NaN` in the real-world / measurement path
-where no ground truth is known.
+The step always records `residual_norm = ||rhs - S y||`, the
+algorithm-side convergence diagnostic, which is well-defined whether or
+not a ground truth is known. The `error = ||target - y||` field is
+recorded as a `float` when `ctx.target` is set, and as `NaN` in the
+coefficient-data path where no ground truth is known.
 
 **Trace row keys:** `estimate_before`, `analysis_coefficients`, `Sy`,
 `residual`, `rhs`, `estimate`, `alpha`, `error`, `residual_norm`.
@@ -258,8 +267,9 @@ coefficient transform on the result. Writes the result to `ctx.coefficients`.
    :members: __call__
 ```
 
-Maps `ctx.coefficients` through $S$. Optionally caches the result in
-`ctx.extras[store_extras_key]` (default `"last_synthesis"`).
+Applies the synthesis operator $T$ to `ctx.coefficients`. Optionally
+caches the result in `ctx.extras[store_extras_key]` (default
+`"last_synthesis"`).
 
 **Trace row keys:** `coefficients`, `synthesis`.
 
@@ -343,7 +353,7 @@ Use `{}` if you have nothing to record.
 Activations are applied **once**, in the entrypoint (typically a
 {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep`), to build
 `rhs` from the raw coefficients. The frame-algorithm **updates**
-themselves stay linear. A full tour of built-ins + how to write your own
+themselves stay affine. A full tour of built-ins + how to write your own
 is in {doc}`activation-functions`.
 
 ## Step factories: `frame_algorithm_steps`

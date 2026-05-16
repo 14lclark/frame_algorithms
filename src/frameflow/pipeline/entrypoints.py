@@ -4,9 +4,9 @@ Every reconstruction pipeline begins with an :class:`EntrypointStep`. The
 entrypoint:
 
 1. Decides what ground-truth, if any, the pipeline gets to know about
-   (sets ``ctx.target`` for the R&D / testing path, or leaves it
-   ``None`` for the real-world / measurement path).
-2. Builds the algorithm's fixed RHS
+   (sets ``ctx.target`` on the known-signal path, or leaves it
+   ``None`` on the coefficient-data path).
+2. Builds the algorithm's fixed RHS ``rhs = T f(T* x)``
    (``ctx.extras["rhs"]`` and ``ctx.extras["rhs_coefficients"]``).
 3. Records the seeding event to ``ctx.trace`` with a uniform schema so
    downstream steps (and visualisation code) can locate the seeding row
@@ -20,14 +20,17 @@ warm-starting from a different algorithm's output, …).
 Two built-in entrypoints cover the common cases:
 
 - :class:`VectorEntrypointStep` — seed from a known signal-space vector
-  (the R&D / testing path). Applies an optional ``activation`` to the
-  analysis coefficients to model a nonlinear measurement.
+  (the known-signal path). Applies an optional ``activation`` to the
+  analysis coefficients to model a nonlinear acquisition stage.
 - :class:`CoefficientEntrypointStep` — seed from pre-measured frame
-  coefficients (the real-world / measurement path). The vector is
-  unknown; ``ctx.target`` stays ``None``.
+  coefficients (the coefficient-data path). The signal is unknown;
+  ``ctx.target`` stays ``None``.
 
-Both entrypoints emit the same trace-row schema so the rest of the
-pipeline does not need to care which one was used.
+A third built-in, :class:`VectorAndCoefficientEntrypointStep`, covers
+the synthetic-experiment path where you supply both a ground-truth
+signal *and* independent coefficients (e.g. noisy or perturbed). All
+three emit the same trace-row schema so the rest of the pipeline does
+not need to care which one was used.
 """
 
 from __future__ import annotations
@@ -108,12 +111,13 @@ def _apply_activation(
 class VectorEntrypointStep(EntrypointStep):
     """Seed a pipeline from a known signal-space vector.
 
-    This is the R&D / testing path: the ground-truth signal ``vector``
-    is known, so the pipeline analyses it to obtain raw frame
-    coefficients ``raw = T* vector``, optionally applies ``activation``
-    to model a nonlinear measurement, then synthesises to build the
-    fixed RHS. Sets ``ctx.target`` so :class:`FrameAlgorithmStep`
-    records ``error = ||target - estimate||`` per iteration.
+    This is the **known-signal path**: the ground-truth signal
+    ``vector`` is known, so the pipeline analyses it to obtain raw
+    frame coefficients ``raw = T* vector``, optionally applies
+    ``activation`` to model a nonlinear acquisition stage, then
+    synthesises to build the fixed RHS ``rhs = T f(T* vector)``. Sets
+    ``ctx.target`` so :class:`FrameAlgorithmStep` records
+    ``error = ||target - estimate||`` per iteration.
 
     Parameters
     ----------
@@ -155,13 +159,14 @@ class VectorEntrypointStep(EntrypointStep):
 class CoefficientEntrypointStep(EntrypointStep):
     """Seed a pipeline from pre-measured frame coefficients.
 
-    This is the real-world / measurement path: only the measurement
+    This is the **coefficient-data path**: only the measured frame
     coefficients are available (e.g. straight from a sensor or a
     previous experiment). The pipeline synthesises them into the fixed
-    RHS without ever touching a target vector. ``ctx.target`` stays
-    ``None`` and :class:`FrameAlgorithmStep` records ``error`` as
-    ``NaN``; ``residual_norm = ||rhs - S y||`` is the natural
-    convergence diagnostic in this case.
+    RHS ``rhs = T f(c)`` without ever touching a target vector.
+    ``ctx.target`` stays ``None`` and :class:`FrameAlgorithmStep`
+    records ``error`` as ``NaN``; the algorithm-side
+    ``residual_norm = ||rhs - S y||`` is the natural convergence
+    diagnostic in this case.
 
     Parameters
     ----------
@@ -202,12 +207,12 @@ class CoefficientEntrypointStep(EntrypointStep):
 class VectorAndCoefficientEntrypointStep(EntrypointStep):
     """Seed a pipeline from both a target vector and pre-measured coefficients.
 
-    The natural shape of a **synthetic R&D experiment**: you generate
-    (possibly noisy, possibly post-processed) coefficients yourself but
-    still know the ground-truth ``vector`` they were meant to encode,
-    so per-iteration ``error = ||vector - y||`` stays well-defined while
-    the algorithm runs on the supplied coefficients (not on
-    ``T* vector``).
+    The natural shape of the **synthetic-experiment path**: you
+    generate (possibly noisy, possibly post-processed) coefficients
+    yourself but still know the ground-truth ``vector`` they were meant
+    to encode, so per-iteration ``error = ||vector - y||`` stays
+    well-defined while the algorithm runs on the supplied coefficients
+    (not on ``T* vector``).
 
     Concretely:
 
@@ -219,9 +224,10 @@ class VectorAndCoefficientEntrypointStep(EntrypointStep):
       :class:`CoefficientEntrypointStep`. ``vector`` is never analysed.
 
     Use :class:`VectorEntrypointStep` when you want the entrypoint to
-    derive the coefficients from the target (the standard R&D recipe);
-    use this class when the coefficients are independent of the target
-    (noise studies, model-mismatch experiments, replay from disk, …).
+    derive the coefficients from the target (the standard known-signal
+    recipe); use this class when the coefficients are independent of
+    the target (noise studies, model-mismatch experiments, replay from
+    disk, …).
 
     Parameters
     ----------

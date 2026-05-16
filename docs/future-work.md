@@ -13,11 +13,14 @@ preserving so the future-work item lands cleanly.
 
 ## Equiangular tight frame (ETF) constructors
 
-Equiangular tight frames are the prized "best" frames for many applications
-(compressed sensing, packings on the sphere). Several existing research
-codebases — including some written by collaborators of the maintainer —
-ship constructors for the standard families (Welch-bound-equality frames
-from difference sets, ETFs from Steiner systems, etc.).
+Equiangular tight frames — unit-norm tight frames whose pairwise inner
+products all have the same magnitude — saturate the Welch bound and
+form optimal Grassmannian packings (Strohmer & Heath, ACHA 2003), which
+makes them attractive for compressed sensing, MIMO codebook design, and
+sphere packing. Several research codebases (including some written by
+collaborators of the maintainer) ship constructors for the standard
+families: Welch bound equality (WBE) frames from difference sets, ETFs from
+Steiner systems, harmonic ETFs, and so on.
 
 **Status:** {class}`~frameflow.frame.ParsevalFrame` is currently a stub
 that raises `NotImplementedError`. The plan is to keep that stub but
@@ -101,12 +104,15 @@ is committing to them in the wrappers' signatures.
 
 ## Performance characterisation
 
-We have no published benchmarks. The standard frame algorithm is
-$O(\text{iters} \cdot n m)$, but the constant factor depends heavily on
-NumPy version, BLAS, and the cache-policy decisions in
-{doc}`frame-metrics`. A small `bench/` directory with reproducible
-microbenchmarks would let us measure the effect of design changes (e.g.
-turning eager metric population off, switching to an array-API backend).
+We have no published benchmarks. Each frame-algorithm iteration costs
+one matrix–vector product against $T^*$ followed by one against $T$,
+i.e. $O(nm)$ work per iteration, so a full run is
+$O(\text{iters} \cdot n m)$. The constant factor depends heavily on
+NumPy version, BLAS, and the eager-versus-lazy cache-policy decisions
+in {doc}`frame-metrics`. A small `bench/` directory with reproducible
+microbenchmarks would let us measure the effect of design changes
+(turning eager metric population off, switching to an array-API
+backend, etc.).
 
 **Status:** not started.
 

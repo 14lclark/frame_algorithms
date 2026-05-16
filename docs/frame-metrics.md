@@ -1,10 +1,11 @@
 # Frame metrics
 
-Every {class}`~frameflow.frame.Frame` exposes a small suite of metrics —
-both operators (`frame_operator`, `gram_matrix`) and scalars (`A`, `B`,
-`welch_bound`, `coherence`, `spark`, `rank`). They're cached on the frame
-under a single **universal caching policy**, so you can sprinkle them
-through your code without worrying about redundant work.
+Every {class}`~frameflow.frame.Frame` exposes a small suite of derived
+quantities — both operators (`frame_operator`, `gram_matrix`) and
+scalars (`A`, `B`, `welch_bound`, `coherence`, `spark`, `rank`). All
+are computed under a single **caching policy** keyed on the frame
+instance, so repeated accesses are free and no two callers ever
+recompute the same metric.
 
 ```{contents}
 :local:
@@ -32,10 +33,10 @@ through your code without worrying about redundant work.
   - `frame.frame_bounds` / `frame.A` / `frame.B`
   - eager (via SVD)
   - tuple of floats
-* - Welch lower bound
+* - Welch bound for coherence (Welch, IEEE TIT 1974)
   - `frame.welch_bound`
   - eager
-  - float or `None` (for $m \le n$)
+  - float or `None` (for $m \le n$, the bound is vacuous)
 * - Coherence
   - `frame.coherence`
   - lazy (on first access)
@@ -48,7 +49,7 @@ through your code without worrying about redundant work.
   - `frame.rank_of_subset([cols])`
   - lazy, per-subset
   - int
-* - Spark (NP-hard in general)
+* - Spark (decision form is NP-hard)
   - `frame.spark(max_subset_size=...)`
   - lazy
   - int or `None` (if bounded search found nothing)
@@ -117,15 +118,23 @@ You don't need to touch the `Frame` class. If you want dot-notation access
 ## Numerical notes
 
 - **`frame_bounds` uses the SVD of `T`** (`numpy.linalg.svdvals`) rather
-  than the eigenvalues of `T T*`. This avoids squaring the condition number
-  and gives a sharper answer for badly-scaled frames.
-- **`coherence`** divides Gram off-diagonals by the unit-norm proxy
-  $\sqrt{|G_{ii}|}$ (no extra dot products). For unit-norm columns this is
-  exactly the off-diagonal magnitude.
-- **`spark`** is genuinely NP-hard. The implementation enumerates column
-  subsets in size order; pass `max_subset_size` to early-exit if you only
-  need a lower bound, or rely on the rank-based bound `spark(frame) >=
-  rank(frame) + 1` when the frame is in general position.
+  than the eigendecomposition of $T T^*$. Going through the SVD avoids
+  squaring the condition number and yields the correct extreme
+  eigenvalues of $S$ even when $T$ is badly scaled.
+- **`coherence`** normalises Gram off-diagonals by
+  $\sqrt{G_{ii}\, G_{jj}}$ (so no extra dot products are needed). For
+  unit-norm columns this reduces to the bare off-diagonal magnitude
+  $|G_{ij}|$.
+- **`spark`** is the smallest $k$ such that some $k$ columns of $T$
+  are linearly dependent. By pigeonhole any $\mathrm{rank}(T) + 1$
+  columns are dependent, so $\mathrm{spark}(T) \le \mathrm{rank}(T) +
+  1$; equality (the maximal possible spark, sometimes phrased as $T$
+  having *full Kruskal rank*) holds iff every $\mathrm{rank}(T)$
+  columns of $T$ are linearly independent and is generic for random
+  frames. Deciding $\mathrm{spark}(T) \le k$ for given $k$ is NP-hard
+  in general, so the implementation simply enumerates column subsets in
+  size order; pass `max_subset_size` to early-exit once a useful lower
+  bound is in hand.
 
 ## Complex frames
 

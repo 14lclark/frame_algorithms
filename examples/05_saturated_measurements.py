@@ -1,12 +1,16 @@
 """
 Saturated measurements + frame algorithm.
 
-We simulate **saturated linear measurements** in analysis space: raw coefficients
-``T* x`` are passed through ``saturation(0.85, ·)``, then ``rhs = S(saturation(T* x))``
-is fixed for the iteration. Every subsequent step is the usual frame-algorithm
-update ``y ← y + α (rhs - S T* y)``. The entrypoint here is a
-:class:`~frameflow.pipeline.VectorEntrypointStep` with ``activation=saturation(0.85, .)``;
-the easy facade :func:`frameflow.frame_algorithm` builds this for you.
+We simulate a saturating sensor on the coefficient side: raw frame
+coefficients ``c = T* x`` are passed through ``saturation(0.85, ·)`` and
+the fixed right-hand side becomes ``rhs = T saturation(T* x)``. Every
+subsequent step is the usual frame-algorithm update
+``y ← y + α (rhs - S y)``, i.e. one Richardson iteration on the
+symmetric positive-definite system ``S y = rhs`` with ``S = T T*``. The
+entrypoint here is a
+:class:`~frameflow.pipeline.VectorEntrypointStep` with
+``activation=partial(saturation, 0.85)``; the easy facade
+:func:`frameflow.frame_algorithm` builds this for you.
 
 **Using :mod:`frameflow.activations` in a pipeline**
 

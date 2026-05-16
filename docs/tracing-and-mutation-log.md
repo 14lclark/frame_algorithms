@@ -81,11 +81,13 @@ ctx.record("my_step", state_now=ctx.estimate.copy())   # not just `ctx.estimate`
   - Keys (in trace rows)
 * - {class}`~frameflow.pipeline.entrypoints.VectorEntrypointStep` /
     {class}`~frameflow.pipeline.entrypoints.CoefficientEntrypointStep`
-  - `target` (may be `None` in the measurement path), `rhs`,
+  - `target` (may be `None` in the coefficient-data path), `rhs`,
     `rhs_coefficients`, `raw_coefficients`, `activation_metadata`
 * - {class}`~frameflow.pipeline.algorithms.FrameAlgorithmStep`
-  - `estimate_before`, `analysis_coefficients`, `Sy`, `residual`, `rhs`,
-    `estimate`, `alpha`, `error` (`NaN` if no target), `residual_norm`
+  - `estimate_before`, `analysis_coefficients` ($T^* y$),
+    `Sy` ($T T^* y = S y$), `residual` ($\mathrm{rhs} - S y$), `rhs`,
+    `estimate`, `alpha`, `error = ||target - y||` (`NaN` if no target),
+    `residual_norm = ||rhs - S y||`
 * - {class}`~frameflow.pipeline.steps.AnalysisStep`
   - `input_vector`, `raw_coefficients`, `coefficients`,
     `transform_metadata`, `vector_field`
@@ -302,7 +304,7 @@ Roughly:
 - `autotrace_enabled=False` — no overhead. The mechanism is gated on this
   flag at every entry point.
 - `autotrace_inplace=False` — one `prev.copy()` + one `value.copy()` per
-  `setattr` to a tracked field. For the standard-frame iteration, that's
+  `setattr` to a tracked field. For the standard frame algorithm, that's
   one per step.
 - `autotrace_inplace=True` — same assignment cost **plus** two full-array
   copies per in-place op. For algorithms that mostly assign whole arrays

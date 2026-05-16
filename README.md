@@ -1,6 +1,16 @@
 # frameflow
 
-Composable **frame reconstruction** pipelines in Python: a frozen `Frame` abstraction with cached metrics (frame bounds, Welch bound, coherence, spark, …), analysis / synthesis operators on real **or complex** vector spaces, optional nonlinearities on coefficients, a full **trace** of step-level intermediates, an automatic **mutation log** for tracked arrays, and a small **MATLAB-style** facade for quick experiments. The repo uses a **`src/` layout**; **uv** is supported for fast local development.
+Composable **frame reconstruction** pipelines in Python for finite frames in
+real or complex Hilbert spaces. A frozen `Frame` abstraction carries the
+analysis ($T^*$) and synthesis ($T$) operators, the frame operator
+$S = T T^*$, the canonical dual, and a small suite of cached metrics
+(frame bounds via SVD, Welch bound, coherence, spark, rank, …). A composable
+pipeline runs the standard frame algorithm — equivalently, the Landweber /
+Richardson iteration on $S y = \mathrm{rhs}$ — with optional coefficient-side
+activations, a complete step-level **trace**, and an automatic field-level
+**mutation log**. A small **MATLAB-style** facade sits on top for quick
+experiments. The repo uses a **`src/` layout** and **uv** is supported for
+fast local development.
 
 **Migrating from 0.1?** See **[`CHANGELOG.md`](CHANGELOG.md)** for the full rename table and migration recipes.
 
@@ -66,20 +76,22 @@ print("coherence  ", frame.coherence)
 print("frame bounds (A, B) =", frame.frame_bounds)
 ```
 
-- Use **column vectors** with shape `(n, 1)` (like MATLAB `n×1`).
+- Use **column vectors** with shape `(n, 1)` (like MATLAB `n×1`); analysis maps shape `(n, 1)` to `(m, 1)`, synthesis the other way.
 - `out` is a `RunResult` `TypedDict`: `estimate`, `target` (or `None`), `trace`, `extras`, `mutation_log`. The trace lives under `out["trace"]["frame_algorithm"]` as a list of per-iteration payloads.
-- The standard frame algorithm is also known as **Landweber iteration** in inverse-problems literature; we call it `frame_algorithm` in code, traces, and docs.
+- The standard frame algorithm (Daubechies, *Ten Lectures on Wavelets*, §3.2) is the Richardson iteration on the symmetric positive-definite system $S y = \mathrm{rhs}$. The same recursion is known as the **Landweber iteration** in the inverse-problems literature; we use `frame_algorithm` in code, traces, and docs.
 
-### Two ways in: target vs. measurement coefficients
+### Two ways in: signal vs. measurement coefficients
 
-In R&D / testing you start from a known signal `x` (length `n`, the
-ambient dimension). In production you only have the **measurements** (the
-analysis coefficients, length `m`, the number of frame vectors). The
-polymorphic `ff.frame_algorithm` dispatches on the input shape:
+On the **known-signal path** you start from a known signal `x` (length
+`n`, the ambient dimension) and the library computes the frame
+coefficients $c = T^* x$ for you. On the **coefficient-data path**
+you only have the measurements — the coefficients themselves (length
+`m`, the number of frame vectors). The polymorphic
+`ff.frame_algorithm` dispatches on the input shape:
 
 ```python
-out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> R&D path
-out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> measurement path
+out_vec  = ff.frame_algorithm(frame, x, num_iters=20)   # length n -> known-signal path
+out_meas = ff.frame_algorithm(frame, c, num_iters=20)   # length m -> coefficient-data path
 ```
 
 For square frames (`n == m`) the dispatch is ambiguous; call the explicit

@@ -1,8 +1,9 @@
-"""Tests for the real-world / measurement-coefficients reconstruction path.
+"""Tests for the coefficient-data reconstruction path.
 
-The R&D path uses a :class:`VectorEntrypointStep` and analyses a known
-``target``. The real-world path uses a :class:`CoefficientEntrypointStep`
-and synthesises pre-measured coefficients directly. These tests cover:
+The known-signal path uses a :class:`VectorEntrypointStep` and analyses
+a known ``target``. The coefficient-data path uses a
+:class:`CoefficientEntrypointStep` and synthesises pre-measured
+coefficients directly. These tests cover:
 
 - Coefficients-only path produces the same estimate as the target path
   when ``coefficients = T* target``.
